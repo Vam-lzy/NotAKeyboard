@@ -1,0 +1,795 @@
+#import <Cocoa/Cocoa.h>
+#import <WebKit/WebKit.h>
+#import <ApplicationServices/ApplicationServices.h>
+#import <Carbon/Carbon.h>
+#import <IOKit/hid/IOHIDManager.h>
+#import <ServiceManagement/ServiceManagement.h>
+#import <objc/message.h>
+static NSRect NSConstrainRect(NSRect r,NSRect f){r.size.width=MIN(r.size.width,f.size.width);r.size.height=MIN(r.size.height,f.size.height);r.origin.x=MAX(f.origin.x,MIN(r.origin.x,NSMaxX(f)-r.size.width));r.origin.y=MAX(f.origin.y,MIN(r.origin.y,NSMaxY(f)-r.size.height));return r;}
+#define D NSUserDefaults.standardUserDefaults
+#define ON(k) [D boolForKey:@#k]
+#define AFTER(t,...) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((t)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{__VA_ARGS__;})
+static NSString *json(id x){return [[NSString alloc]initWithData:[NSJSONSerialization dataWithJSONObject:x options:0 error:nil] encoding:NSUTF8StringEncoding];}
+static void openURL(NSString*s){[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:s]];}
+static NSDictionary *codes;
+static void key(NSString*k,NSArray*m,BOOL text){
+ if(!AXIsProcessTrusted()||!k.length)return;
+ CGEventFlags flags=0;
+ if([m containsObject:@"command"])flags|=kCGEventFlagMaskCommand;
+ if([m containsObject:@"control"])flags|=kCGEventFlagMaskControl;
+ if([m containsObject:@"option"])flags|=kCGEventFlagMaskAlternate;
+ if([m containsObject:@"⇧"]^([m containsObject:@"⇪"]&&k.length==1&&[k characterAtIndex:0]>='A'&&[k characterAtIndex:0]<='Z'))flags|=kCGEventFlagMaskShift;
+ if(!text&&[k hasPrefix:@"F"]&&k.length>1&&![m containsObject:@"fn"]&&!flags){
+  NSInteger n=[[k substringFromIndex:1] integerValue];
+  int media[]={-1,2,3,-1,-1,-1,-1,18,16,17,7,1,0};
+  if(n>0&&n<=12&&media[n]>=0){
+   for(int b=0;b<2;b++){int f=b?0xb00:0xa00;
+    NSEvent *e=[NSEvent otherEventWithType:NSEventTypeSystemDefined location:NSZeroPoint modifierFlags:f timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:0 context:nil subtype:8 data1:(media[n]<<16)|f data2:-1];
+    if(e.CGEvent)CGEventPost(kCGHIDEventTap,e.CGEvent);}
+   return;
+  }
+  if(n==3){key(@"↑",@[@"control"],NO);return;}
+  if(n==4){key(@"空格",@[@"command"],NO);return;}
+ }
+ if(!text&&!codes[k])return;
+ for(int i=0;i<2;i++){
+  CGEventRef e=CGEventCreateKeyboardEvent(NULL,text?0:[codes[k] intValue],!i);
+  if(!e)continue;
+  CGEventSetFlags(e,flags);
+  if(text){UniChar buf[128];NSUInteger len=MIN(k.length,128);[k getCharacters:buf range:NSMakeRange(0,len)];CGEventKeyboardSetUnicodeString(e,len,buf);}
+  CGEventPost(kCGHIDEventTap,e);CFRelease(e);
+ }
+}
+static id attr(AXUIElementRef e,NSString*k){
+ CFTypeRef a=NULL;if(e)AXUIElementCopyAttributeValue(e,(__bridge CFStringRef)k,&a);return CFBridgingRelease(a);
+}
+static void prepareAX(void){
+ NSRunningApplication*a=NSWorkspace.sharedWorkspace.frontmostApplication;
+ if(!AXIsProcessTrusted()||!a||a.processIdentifier==getpid())return;
+ NSString *framework=[a.bundleURL.path stringByAppendingPathComponent:@"Contents/Frameworks/Electron Framework.framework"];
+ if(![NSFileManager.defaultManager fileExistsAtPath:framework]&&![a.localizedName.lowercaseString containsString:@"workbuddy"]&&![a.bundleIdentifier.lowercaseString containsString:@"workbuddy"])return;
+ AXUIElementRef app=AXUIElementCreateApplication(a.processIdentifier);
+ AXUIElementSetMessagingTimeout(app,.15);
+ if(![attr(app,@"AXManualAccessibility") boolValue])AXUIElementSetAttributeValue(app,CFSTR("AXManualAccessibility"),kCFBooleanTrue);
+ CFRelease(app);
+}
+static BOOL chinese(TISInputSourceRef src){
+ if(!src)return NO;
+ for(NSString*l in (__bridge NSArray*)TISGetInputSourceProperty(src,kTISPropertyInputSourceLanguages))if([l hasPrefix:@"zh"])return YES;
+ return NO;
+}
+static BOOL selectLang(BOOL zh){
+ NSDictionary*q=@{(__bridge id)kTISPropertyInputSourceCategory:(__bridge id)kTISCategoryKeyboardInputSource,(__bridge id)kTISPropertyInputSourceIsSelectCapable:@YES};
+ NSArray*list=CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)q,false));
+ for(int pass=0;pass<2;pass++)for(id o in list){
+  TISInputSourceRef src=(__bridge TISInputSourceRef)o;
+  NSString*sid=(__bridge NSString*)TISGetInputSourceProperty(src,kTISPropertyInputSourceID);
+  if(chinese(src)!=zh||[sid.lowercaseString containsString:@"erhai"])continue;
+  if(!zh&&![(__bridge NSNumber*)TISGetInputSourceProperty(src,kTISPropertyInputSourceIsASCIICapable) boolValue])continue;
+  if(!pass&&!(zh?([sid.lowercaseString containsString:@"pinyin"]||[sid containsString:@"ITABC"]):([sid hasSuffix:@".ABC"]||[sid hasSuffix:@".US"])))continue;
+  if(!TISSelectInputSource(src))return YES;
+ }
+ return NO;
+}
+static BOOL editor(AXUIElementRef hit){
+ NSString *role=attr(hit,@"AXRole");
+ if(!role||[attr(hit,@"AXEnabled") isEqual:@NO])return NO;
+ if([@[@"AXTextField",@"AXTextArea",@"AXComboBox",@"AXSearchField",@"AXTextInput"] containsObject:role]||[attr(hit,@"AXEditable") boolValue])return YES;
+ if([@[@"AXTextInput",@"AXSearchField",@"AXSecureTextField"] containsObject:attr(hit,@"AXSubrole")?:@""])return YES;
+ if(![@[@"AXGroup",@"AXUnknown",@"AXStaticText"] containsObject:role])return NO;
+ Boolean set=false;
+ if(AXUIElementIsAttributeSettable(hit,kAXValueAttribute,&set)==kAXErrorSuccess&&set)return YES;
+ return [attr(hit,@"AXFocused") boolValue]&&AXUIElementIsAttributeSettable(hit,kAXSelectedTextRangeAttribute,&set)==kAXErrorSuccess&&set;
+}
+static BOOL fieldAt(NSPoint pt,NSRect *bounds){
+ if(!AXIsProcessTrusted())return NO;
+ AXUIElementRef sys=AXUIElementCreateSystemWide(),hit=NULL;
+ AXUIElementSetMessagingTimeout(sys,.14);
+ AXUIElementCopyElementAtPosition(sys,pt.x,NSMaxY(NSScreen.screens.firstObject.frame)-pt.y,&hit);CFRelease(sys);
+ BOOL ok=NO;
+ for(int i=0;hit&&i<5;i++){
+  AXUIElementSetMessagingTimeout(hit,.12);
+  if(editor(hit)){
+   id pos=attr(hit,@"AXPosition"),size=attr(hit,@"AXSize");
+   CGPoint p;CGSize s;
+   if(pos&&size&&AXValueGetValue((__bridge AXValueRef)pos,kAXValueCGPointType,&p)&&AXValueGetValue((__bridge AXValueRef)size,kAXValueCGSizeType,&s)&&s.height<420)
+    *bounds=NSMakeRect(p.x,NSMaxY(NSScreen.screens.firstObject.frame)-p.y-s.height,s.width,s.height);
+   ok=![attr(hit,@"AXEnabled") isEqual:@NO];break;
+  }
+  AXUIElementRef parent=(__bridge_retained AXUIElementRef)attr(hit,@"AXParent");CFRelease(hit);hit=parent;
+ }
+ if(hit)CFRelease(hit);return ok;
+}
+// Only called following an explicit pointer event. Never open on focus alone.
+static BOOL focusedAt(NSPoint point, NSRect *bounds,BOOL touch){
+ if(!AXIsProcessTrusted())return NO;
+ AXUIElementRef sys=AXUIElementCreateSystemWide();
+ AXUIElementSetMessagingTimeout(sys,.15);
+ id e=attr(sys,@"AXFocusedUIElement");CFRelease(sys);
+ if(!e){
+  pid_t pid=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+  if(pid<=0)return NO;
+  AXUIElementRef front=AXUIElementCreateApplication(pid);
+  AXUIElementSetMessagingTimeout(front,.15);e=attr(front,@"AXFocusedUIElement");CFRelease(front);
+ }
+ if(!e||CFGetTypeID((__bridge CFTypeRef)e)!=AXUIElementGetTypeID())return NO;
+ AXUIElementRef hit=(__bridge AXUIElementRef)e;
+ AXUIElementSetMessagingTimeout(hit,.12);
+ for(int j=0;!editor(hit);j++){
+  if(j>=4)return NO;
+  e=attr(hit,@"AXParent");if(!e||CFGetTypeID((__bridge CFTypeRef)e)!=AXUIElementGetTypeID())return NO;
+  hit=(__bridge AXUIElementRef)e;
+  AXUIElementSetMessagingTimeout(hit,.08);
+ }
+ id pos=attr(hit,@"AXPosition"),size=attr(hit,@"AXSize");
+ CGPoint q; CGSize z;
+ 
+ if(!pos||!size||CFGetTypeID((__bridge CFTypeRef)pos)!=AXValueGetTypeID()||CFGetTypeID((__bridge CFTypeRef)size)!=AXValueGetTypeID())return NO;
+ if(!AXValueGetValue((__bridge AXValueRef)pos,kAXValueCGPointType,&q)||!AXValueGetValue((__bridge AXValueRef)size,kAXValueCGSizeType,&z))return NO;
+ NSRect r=NSMakeRect(q.x,NSMaxY(NSScreen.screens.firstObject.frame)-q.y-z.height,z.width,z.height);
+ if((!touch&&!NSPointInRect(point,r))||[attr(hit,@"AXEnabled") isEqual:@NO])return NO;
+ if(z.height<420)*bounds=r;
+ return YES;
+}
+static NSString *sourceKind=@"none";
+static BOOL hardware(void){
+ sourceKind=@"none";
+ io_service_t cover=IOServiceGetMatchingService(0,IOServiceMatching("ErhaiKeyboard"));
+ if(cover){id connected=CFBridgingRelease(IORegistryEntryCreateCFProperty(cover,CFSTR("erhai-keyboard-attached"),NULL,0));IOObjectRelease(cover);if([connected respondsToSelector:@selector(boolValue)]&&[connected boolValue]){sourceKind=@"cover";return YES;}}
+ io_iterator_t it=0;io_service_t s;BOOL found=NO;
+ if(IOServiceGetMatchingServices(0,IOServiceMatching("IOHIDDevice"),&it))return NO;
+ while((s=IOIteratorNext(it))){
+  id (^prop)(NSString*)=^id(NSString*n){return CFBridgingRelease(IORegistryEntryCreateCFProperty(s,(__bridge CFStringRef)n,NULL,0));};
+  NSString *bus=prop(@"Transport"),*name=prop(@"Product");
+  BOOL keyboard=[prop(@"PrimaryUsagePage") intValue]==1&&[prop(@"PrimaryUsage") intValue]==6;
+  if(keyboard&&![prop(@"Built-In") boolValue]&&([bus hasPrefix:@"Bluetooth"]||[bus isEqual:@"USB"])&&![name containsString:@"ErhaiTouchKeyboard"]&&![name containsString:@"Virtual"]){
+   sourceKind=[bus isEqual:@"USB"]?@"usb":@"bluetooth";found=YES;
+  }
+  IOObjectRelease(s);if(found)break;
+ }
+ IOObjectRelease(it);return found;
+}
+@interface Panel:NSPanel @end
+@implementation Panel
+-(BOOL)canBecomeKeyWindow{return NO;}
+-(BOOL)canBecomeMainWindow{return NO;}
+@end
+@interface Surface:NSView
+@property(copy) void (^input)(NSInteger,NSString*,NSPoint);
+@end
+@interface Fingers:NSGestureRecognizer @end
+@implementation Fingers
+-(void)handle:(NSEvent*)e phase:(NSTouchPhase)p name:(NSString*)n{
+ Surface *s=(Surface*)self.view;
+ for(NSTouch *t in [e touchesMatchingPhase:p inView:s])s.input([t.identity hash]&0xffffffff,n,[t locationInView:s]);
+ if(p==NSTouchPhaseBegan&&self.state==NSGestureRecognizerStatePossible)self.state=NSGestureRecognizerStateBegan;
+ if(p==NSTouchPhaseCancelled||![e touchesMatchingPhase:NSTouchPhaseTouching inView:s].count){
+  s.input(-2,@"reset",NSZeroPoint);
+  self.state=p==NSTouchPhaseCancelled?NSGestureRecognizerStateCancelled:NSGestureRecognizerStateEnded;
+ }
+}
+-(void)touchesBeganWithEvent:(NSEvent*)e{[self handle:e phase:NSTouchPhaseBegan name:@"down"];}
+-(void)touchesMovedWithEvent:(NSEvent*)e{[self handle:e phase:NSTouchPhaseMoved name:@"move"];}
+-(void)touchesEndedWithEvent:(NSEvent*)e{[self handle:e phase:NSTouchPhaseEnded name:@"up"];}
+-(void)touchesCancelledWithEvent:(NSEvent*)e{[self handle:e phase:NSTouchPhaseCancelled name:@"cancel"];}
+@end
+@implementation Surface
+-(BOOL)isFlipped{return YES;}
+-(BOOL)acceptsFirstMouse:(NSEvent*)e{return YES;}
+-(BOOL)acceptsFirstResponder{return NO;}
+-(void)mouseDown:(NSEvent*)e{self.input(-1,@"down",[self convertPoint:e.locationInWindow fromView:nil]);}
+-(void)mouseDragged:(NSEvent*)e{self.input(-1,@"move",[self convertPoint:e.locationInWindow fromView:nil]);}
+-(void)mouseUp:(NSEvent*)e{self.input(-1,@"up",[self convertPoint:e.locationInWindow fromView:nil]);}
+@end
+@interface App:NSObject<NSApplicationDelegate,WKScriptMessageHandler,WKNavigationDelegate>{
+ Panel *panel;WKWebView *web;NSStatusItem *item;NSWindow *prefs,*about;
+ id monitor,background;BOOL ready,locked,physical,selected,portrait,sessionLocked;
+ NSUInteger clickSerial; double manualTime; BOOL lastTrust,ignorePhysical,dragging; NSUInteger peak; double travel,padTime,lastDirect,lastMouse; BOOL mouseActive; NSUInteger maxTouches; BOOL contextPending,atTop; double contextTime; CGPoint contextPos;
+ AXObserverRef obs;pid_t observed; double lastTap,focusTime;NSPoint tapPoint;BOOL directTap;
+ Panel *mirror;NSArray *entries;CGRect box;NSUInteger sessionToken;
+ NSUInteger menuSerial;pid_t menuPID;id menuWindow;CGPoint anchor,sample;CGRect menuFrame;
+ BOOL menuSeen,resuming,chooseLater,reopened;NSString *hoverTitle;
+ NSUInteger probeToken;CGPoint dragPos;NSString *lastHit,*lastGesture;
+ NSInteger mode;NSRect field;double recent;NSMutableDictionary *fingers;
+}
+@end
+@implementation App
+-(NSString*)slot{return portrait?@"P":@"L";}
+-(NSString*)frameName{return [NSString stringWithFormat:@"%@%ld%@",[self slot],(long)mode,mode<4?@"":ON(padOnly)?@"only":ON(floatPad)?@"plus":@""];}
+-(void)js:(NSString*)s{[web evaluateJavaScript:s completionHandler:nil];}
+-(void)refresh{
+ item.button.contentTintColor=panel.visible?NSColor.systemBlueColor:nil;
+ if(!ready)return;
+ NSDictionary *cfg=@{@"mode":@(mode),@"top":@(atTop),@"padStyle":@(mode<4?0:ON(padOnly)?2:ON(floatPad)?1:0),@"lock":@(locked),@"fn":@(ON(fn)),@"avoid":@(ON(avoid)),@"sound":@(ON(sound))};
+ [self js:[NSString stringWithFormat:@"render(%@)",json(cfg)]];
+}
+-(void)place{
+ if(fingers.count)[self releasePad];
+ NSRect f=NSScreen.screens.firstObject.visibleFrame;
+ portrait=f.size.height>f.size.width;
+ mode=[D integerForKey:[self slot]];if(mode<1||mode>5)mode=1;
+ CGFloat w=f.size.width-24,h=MIN(f.size.height*.52,w*(portrait?.56:.37));
+ if(!ON(fn)&&mode!=5)h*=.89;
+ NSRect r=NSMakeRect(f.origin.x+12,f.origin.y+8,w,h);
+ atTop=selected&&ON(avoid)&&NSMidY(field)<NSMidY(f);
+ if(mode==1){
+  double fraction=[D doubleForKey:[[self slot] stringByAppendingString:@"Height"]];
+  h=round(f.size.height*(fraction?MAX(.30,MIN(.70,fraction)):.5));
+  r=NSMakeRect(f.origin.x,atTop?NSMaxY(f)-h:f.origin.y,f.size.width,h);
+ }else if(mode>=4){
+  w=MIN(w,mode==4?1030:566);h=MIN(f.size.height*.72,w*(mode==4?.48:.87));
+  if(ON(padOnly)){w=MIN(w,580);h=MIN(f.size.height*.65,360);}else if(ON(floatPad))h=MIN(f.size.height*.9,h*1.47);
+  r=NSMakeRect(NSMaxX(f)-w-16,NSMinY(f)+28,w,h);
+  NSString *saved=[D stringForKey:[self frameName]];if(saved)r=NSRectFromString(saved);
+ }else if(selected&&ON(avoid)&&NSMidY(field)<NSMidY(f))r.origin.y=NSMaxY(f)-h-8;
+ [panel setFrame:NSConstrainRect(r,f) display:YES];[self refresh];
+}
+-(void)screen:(id)n{[self place];}
+-(void)mode:(NSMenuItem*)m{[D setBool:NO forKey:@"padOnly"];[D setInteger:m.tag forKey:[self slot]];[self place];}
+-(void)hide{
+ sessionToken++;[self dropMirror];menuSerial++;menuWindow=nil;hoverTitle=nil;contextPending=NO;clickSerial++;[self releasePad];locked=NO;selected=NO;[panel orderOut:nil];[fingers removeAllObjects];[self js:@"clear();render()"];[self refresh];
+}
+-(void)show{
+ if(sessionLocked)return;
+ [self place];[panel orderFrontRegardless];[self refresh];
+}
+-(void)syncOther:(BOOL)suppress {
+ suppress=suppress&&ready&&AXIsProcessTrusted();
+ if(sessionLocked || (!suppress && !ON(restoreErhai)))return;
+ NSDictionary *filter=@{(__bridge id)kTISPropertyBundleID:@"org.erhai.inputmethod.touchkeyboard"};
+ NSArray *list=CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)filter,true));
+ TISInputSourceRef src=(__bridge TISInputSourceRef)list.firstObject;
+ if(!src)return;
+ BOOL active=CFBooleanGetValue(TISGetInputSourceProperty(src,kTISPropertyInputSourceIsSelected));
+ if(suppress){
+  if(!active)return;
+  OSStatus result=TISDeselectInputSource(src);
+  if(!result)[D setBool:YES forKey:@"restoreErhai"];
+  else NSLog(@"Erhai deselect failed %d",(int)result);
+ }else{
+  if(!active && (!physical||ignorePhysical)){
+   OSStatus result=TISSelectInputSource(src);
+   if(result){NSLog(@"Erhai restore failed %d",(int)result);return;}
+  }
+  [D removeObjectForKey:@"restoreErhai"];
+ }
+}
+-(void)applicationWillTerminate:(NSNotification*)n{[self releasePad];[self syncOther:NO];}
+-(void)toggle:(id)sender{
+ double now=NSProcessInfo.processInfo.systemUptime;
+ if(now-manualTime<.32)return;
+ manualTime=now;clickSerial++;
+ if(panel.visible)[self hide];else [self show];
+}
+-(void)pin:(id)sender{
+ locked=!locked;if(locked)[self show];else if(!selected)[self hide];else [self refresh];
+}
+static void changedFocus(AXObserverRef observer,AXUIElementRef e,CFStringRef name,void *ctx){
+ App *a=(__bridge App*)ctx;
+ if(observer!=a->obs||a->sessionLocked)return;
+ double now=NSProcessInfo.processInfo.systemUptime;
+ a->focusTime=now;
+ if(!a->probeToken||a->clickSerial!=a->probeToken||now-a->lastTap>1.4)return;
+ NSUInteger token=a->probeToken;
+ AFTER(.05,if(token==a->clickSerial)[a outside:a->tapPoint touch:a->directTap final:NO]);
+}
+-(void)watchEditor{
+ pid_t pid=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+ if(!AXIsProcessTrusted()||sessionLocked||pid==getpid()||pid<=0)pid=0;
+ if(pid==observed&&obs)return;
+ if(obs){CFRunLoopRemoveSource(CFRunLoopGetMain(),AXObserverGetRunLoopSource(obs),kCFRunLoopCommonModes);CFRelease(obs);obs=NULL;}
+ observed=0;focusTime=0;
+ if(!pid||AXObserverCreate(pid,changedFocus,&obs)!=kAXErrorSuccess)return;
+ observed=pid;prepareAX();
+ AXUIElementRef app=AXUIElementCreateApplication(pid);
+ AXUIElementSetMessagingTimeout(app,.15);
+ AXObserverAddNotification(obs,app,kAXFocusedUIElementChangedNotification,(__bridge void*)self);
+ CFRunLoopAddSource(CFRunLoopGetMain(),AXObserverGetRunLoopSource(obs),kCFRunLoopCommonModes);CFRelease(app);
+}
+-(void)outside:(NSPoint)p touch:(BOOL)touch final:(BOOL)final {
+ double now=NSProcessInfo.processInfo.systemUptime;
+ if(sessionLocked||now-manualTime<.25||now-padTime<.45||fingers.count)return;
+ BOOL fresh=touch&&focusTime>lastTap-.12&&focusTime<lastTap+1.4;
+ BOOL usable=!(NSPointInRect(p,panel.frame)&&panel.visible)&&NSPointInRect(p,NSScreen.screens.firstObject.visibleFrame);
+ if(!usable&&!touch)return;
+ if(NSApp.active&&(prefs.keyWindow||about.keyWindow))return;
+ NSRect r=NSMakeRect(p.x,p.y,1,1);
+ BOOL hit=usable&&fieldAt(p,&r);
+ lastHit=hit?@"命中输入框":@"未命中";
+ if(!hit&&(usable||fresh)&&focusedAt(p,&r,fresh)){hit=YES;lastHit=fresh?@"触摸后焦点变化":@"输入框内点按";}
+ if(hit)probeToken=0;
+ if(hit){
+  selected=YES;field=r;
+  if(!physical||ignorePhysical){
+   if(!panel.visible)[self show];else if(mode<4&&!locked)[self place];
+  }
+ }else if(final){
+  selected=NO;
+  if(!locked&&panel.visible&&!(mode>=4&&ON(padOnly)))[self hide];
+ }
+}
+-(void)probe:(BOOL)touch point:(NSPoint)p {
+ double now=NSProcessInfo.processInfo.systemUptime;
+ if(now-padTime<.45||fingers.count||sessionLocked)return;
+ if([self sameContext]){if(!touch&&!NSPointInRect(p,panel.frame)&&now-lastDirect>.4){contextPending=NO;[self dropMirror];}return;}
+ contextPending=NO;
+ if(touch&&now-lastMouse<.35)return;
+ if(!touch)lastMouse=now;
+ [self watchEditor];
+ lastTap=now;directTap=touch;tapPoint=p;probeToken=++clickSerial;
+ NSUInteger token=probeToken;
+ AFTER(.22,if(token==self->clickSerial&&self->probeToken==token)[self outside:p touch:touch final:NO]);
+ AFTER(.65,if(token==self->clickSerial&&self->probeToken==token)[self outside:p touch:touch final:NO]);
+ AFTER(1.05,if(token==self->clickSerial&&self->probeToken==token)[self outside:p touch:touch final:YES]);
+}
+-(void)checkHardware{
+ BOOL trust=AXIsProcessTrusted();
+ if(trust!=lastTrust){lastTrust=trust;[self watchEditor];if(prefs.visible)[self settings:nil];}
+ NSString *state=[NSString stringWithFormat:@"B11 ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
+ if(![[D stringForKey:@"health"] isEqual:state])[D setObject:state forKey:@"health"];
+ BOOL now=hardware();if(now==physical)return;physical=now;
+ if(now&&!ignorePhysical)[self hide];if(prefs.visible)[self settings:nil];
+}
+static BOOL preference(NSString *key,BOOL fallback){
+ if([key isEqual:@"TrackpadThreeFingerDrag"]){
+  for(NSString *domain in @[@"com.apple.AppleMultitouchTrackpad",@"com.apple.driver.AppleBluetoothMultitouch.trackpad",@"com.apple.universalaccess"]){
+   id v=CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key,(__bridge CFStringRef)domain));
+   if([v boolValue])return YES;
+  }
+ }
+ for(NSString *domain in @[@"com.apple.AppleMultitouchTrackpad",@"com.apple.driver.AppleBluetoothMultitouch.trackpad",@"com.apple.universalaccess",NSGlobalDomain]){
+  id v=[D persistentDomainForName:domain][key];
+  if([v respondsToSelector:@selector(boolValue)])return [v boolValue];
+ }
+ return fallback;
+}
+static CGPoint cursor(void){
+ CGEventRef base=CGEventCreate(NULL);if(!base)return CGPointZero;
+ CGPoint p=CGEventGetLocation(base);CFRelease(base);return p;
+}
+static void pointer(CGEventType type,CGPoint p){
+ CGEventRef e=CGEventCreateMouseEvent(NULL,type,p,(type==kCGEventRightMouseDown||type==kCGEventRightMouseUp)?kCGMouseButtonRight:kCGMouseButtonLeft);
+ if(e){
+  CGEventSetFlags(e,0);
+  CGEventSetIntegerValueField(e,kCGEventSourceUserData,0x4e414b);
+  if(type==kCGEventLeftMouseDragged||type==kCGEventLeftMouseDown||type==kCGEventLeftMouseUp||type==kCGEventRightMouseDown||type==kCGEventRightMouseUp)
+   CGEventSetIntegerValueField(e,kCGMouseEventClickState,1);
+  CGEventPost(kCGHIDEventTap,e);CFRelease(e);
+ }
+}
+// Only inspect an AX menu belonging to the foreground application. Never
+// dispatch an unverified left click after a menu has disappeared.
+static id menuAt(CGPoint point,pid_t pid,BOOL itemOnly){
+ AXUIElementRef sys=AXUIElementCreateSystemWide(),el=NULL;
+ AXUIElementSetMessagingTimeout(sys,.07);
+ AXUIElementCopyElementAtPosition(sys,point.x,point.y,&el);CFRelease(sys);
+ id obj=CFBridgingRelease(el);
+ for(int j=0;obj&&j<5;j++){
+  AXUIElementRef node=(__bridge AXUIElementRef)obj;
+  pid_t owner=0;if(AXUIElementGetPid(node,&owner)||owner!=pid)return nil;
+  AXUIElementSetMessagingTimeout(node,.06);
+  NSString *role=attr(node,@"AXRole");
+  if([role isEqual:@"AXMenuItem"]||(!itemOnly&&[role isEqual:@"AXMenu"]))return obj;
+  if(![@[@"AXGroup",@"AXStaticText",@"AXImage",@"AXUnknown"] containsObject:role?:@""])break;
+  obj=attr(node,@"AXParent");
+ }
+ return nil;
+}
+static id activeWindow(pid_t pid){
+ if(pid<=0)return nil;
+ AXUIElementRef app=AXUIElementCreateApplication(pid);
+ AXUIElementSetMessagingTimeout(app,.1);
+ id window=attr(app,@"AXFocusedWindow");CFRelease(app);return window;
+}
+static BOOL anchorBelongsTo(CGPoint point,id window){
+ AXUIElementRef sys=AXUIElementCreateSystemWide(),node=NULL;
+ AXUIElementSetMessagingTimeout(sys,.1);
+ AXUIElementCopyElementAtPosition(sys,point.x,point.y,&node);CFRelease(sys);
+ if(!node)return NO;
+ AXUIElementSetMessagingTimeout(node,.08);
+ BOOL ok=[window isEqual:attr(node,@"AXWindow")]||[window isEqual:(__bridge id)node];
+ CFRelease(node);return ok;
+}
+-(BOOL)sameContext{
+ return contextPending&&!sessionLocked&&panel.visible&&menuPID==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier&&NSProcessInfo.processInfo.systemUptime-contextTime<15;
+}
+static BOOL rectOf(id node,CGRect *out){
+ AXUIElementRef e=(__bridge AXUIElementRef)node;
+ id pos=attr(e,@"AXPosition"),size=attr(e,@"AXSize");CGPoint p;CGSize s;
+ if(!pos||!size||CFGetTypeID((__bridge CFTypeRef)pos)!=AXValueGetTypeID()||CFGetTypeID((__bridge CFTypeRef)size)!=AXValueGetTypeID())return NO;
+ if(!AXValueGetValue((__bridge AXValueRef)pos,kAXValueCGPointType,&p)||!AXValueGetValue((__bridge AXValueRef)size,kAXValueCGSizeType,&s)||s.width<=0||s.height<=0)return NO;
+ *out=CGRectMake(p.x,p.y,s.width,s.height);return YES;
+}
+-(void)dropMirror{
+ [mirror orderOut:nil];mirror=nil;entries=nil;hoverTitle=nil;menuWindow=nil;
+}
+-(void)cacheMenu:(id)node{
+ AXUIElementRef el=(__bridge AXUIElementRef)node;
+ id container=[attr(el,@"AXRole") isEqual:@"AXMenu"]?node:attr(el,@"AXParent");
+ AXUIElementRef menu=(__bridge AXUIElementRef)container;
+ if(![attr(menu,@"AXRole") isEqual:@"AXMenu"]||!rectOf(container,&box))return;
+ NSArray *children=attr(menu,@"AXChildren");
+ if(![children isKindOfClass:NSArray.class]||children.count>70)return;
+ NSMutableArray *rows=[NSMutableArray array];
+ for(id child in children){
+  AXUIElementRef c=(__bridge AXUIElementRef)child;
+  if(![attr(c,@"AXRole") isEqual:@"AXMenuItem"])continue;
+  NSString *title=attr(c,@"AXTitle");CGRect r;
+  if(![title isKindOfClass:NSString.class]||!title.length||!rectOf(child,&r)||!CGRectIntersectsRect(box,r))continue;
+  [rows addObject:@{@"name":title,@"rect":[NSValue valueWithRect:r],@"enabled":@([attr(c,@"AXEnabled") boolValue])}];
+ }
+ if(rows.count)entries=rows;
+}
+-(void)paintMirror{
+ if(!mirror)return;
+ hoverTitle=nil;
+ for(NSView *view in mirror.contentView.subviews){
+  if(![view isKindOfClass:NSTextField.class])continue;
+  NSTextField *label=(NSTextField*)view;
+  NSDictionary *row=entries[label.tag];
+  BOOL enabled=[row[@"enabled"] boolValue];
+  BOOL hot=enabled&&CGRectContainsPoint([row[@"rect"] rectValue],contextPos);
+  label.backgroundColor=hot?NSColor.systemBlueColor:NSColor.clearColor;
+  label.textColor=hot?NSColor.whiteColor:enabled?NSColor.labelColor:NSColor.disabledControlTextColor;
+  if(hot)hoverTitle=row[@"name"];
+ }
+}
+-(void)watchMenu:(NSUInteger)token{
+ if(token!=sessionToken)return;
+ if(![self sameContext]){contextPending=NO;[self dropMirror];return;}
+ if(!mirror&&entries.count&&!resuming&&!menuAt(sample,menuPID,NO)){
+  if(![menuWindow isEqual:activeWindow(menuPID)]){contextPending=NO;[self dropMirror];return;}
+  CGRect f=box;f.origin.y=NSMaxY(NSScreen.screens.firstObject.frame)-CGRectGetMaxY(box);
+  mirror=[[Panel alloc]initWithContentRect:f styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+  mirror.releasedWhenClosed=NO;mirror.ignoresMouseEvents=YES;mirror.hidesOnDeactivate=NO;
+  mirror.opaque=NO;mirror.backgroundColor=NSColor.clearColor;mirror.hasShadow=YES;mirror.level=panel.level+1;
+  mirror.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;
+  mirror.contentView.wantsLayer=YES;mirror.contentView.layer.cornerRadius=10;
+  mirror.contentView.layer.backgroundColor=NSColor.windowBackgroundColor.CGColor;
+  NSInteger j=0;
+  for(NSDictionary *row in entries){
+   NSRect r=[row[@"rect"] rectValue];
+   NSTextField *label=[NSTextField labelWithString:[@"   " stringByAppendingString:row[@"name"]]];
+   label.tag=j++;label.drawsBackground=YES;label.lineBreakMode=NSLineBreakByTruncatingTail;
+   label.frame=NSMakeRect(4,CGRectGetMaxY(box)-NSMaxY(r),box.size.width-8,r.size.height);
+   [mirror.contentView addSubview:label];
+  }
+  [self paintMirror];[mirror orderFrontRegardless];lastGesture=@"触摸板菜单已接管";
+ }
+ AFTER(.12,[self watchMenu:token]);
+}
+-(void)confirmMirror{
+ [self paintMirror];
+ if(!hoverTitle.length){contextPending=NO;[self dropMirror];return;}
+ [mirror orderOut:nil];
+ if(![menuWindow isEqual:activeWindow(menuPID)]||!CGRectContainsPoint(menuFrame,anchor)||!anchorBelongsTo(anchor,menuWindow)){
+  contextPending=NO;[self dropMirror];lastGesture=@"窗口已变化，取消";return;
+ }
+ resuming=YES;reopened=YES;
+ NSUInteger serial=++menuSerial;
+ pointer(kCGEventMouseMoved,anchor);pointer(kCGEventRightMouseDown,anchor);pointer(kCGEventRightMouseUp,anchor);
+ AFTER(.18,if(serial!=self->menuSerial||![self sameContext])return;
+  self->resuming=NO;pointer(kCGEventMouseMoved,self->contextPos);[self finishChoice];[self dropMirror]);
+}
+-(void)captureMenu:(NSUInteger)serial{
+ if(serial!=menuSerial||![self sameContext])return;
+ for(int j=0;j<4;j++){
+  CGPoint q=CGPointMake(anchor.x+(j%2?-16:16),anchor.y+(j>=2?-14:14));
+  id node=menuAt(q,menuPID,NO);if(node){sample=q;menuSeen=YES;[self cacheMenu:node];lastGesture=entries.count?@"已缓存菜单":@"未读取到菜单列表";return;}
+ }
+ lastGesture=@"菜单未提供辅助功能信息";
+}
+-(void)rememberHover{
+ id menuEntry=menuAt(contextPos,menuPID,YES);
+ hoverTitle=menuEntry?attr((__bridge AXUIElementRef)menuEntry,@"AXTitle"):nil;
+}
+-(void)finishChoice{
+ if(![self sameContext])return;
+ id menuEntry=menuAt(contextPos,menuPID,YES);
+ contextPending=NO;
+ AXUIElementRef el=(__bridge AXUIElementRef)menuEntry;
+ NSString *title=attr(el,@"AXTitle");
+ BOOL valid=menuEntry&&[attr(el,@"AXEnabled") boolValue]&&(!hoverTitle||[hoverTitle isEqual:title]);
+ if(reopened&&(!hoverTitle.length||![hoverTitle isEqual:title]))valid=NO;
+ if(valid&&AXUIElementPerformAction(el,kAXPressAction)==kAXErrorSuccess)lastGesture=@"已执行菜单项";
+ else lastGesture=@"未匹配菜单项，已取消";
+ hoverTitle=nil;menuWindow=nil;
+}
+-(void)resumeMenu:(NSUInteger)serial{
+ if(serial!=menuSerial||![self sameContext]||peak>1)return;
+ if(menuSeen&&!menuAt(sample,menuPID,NO)){
+  if(!menuWindow||![menuWindow isEqual:activeWindow(menuPID)]||!CGRectContainsPoint(menuFrame,anchor)||!anchorBelongsTo(anchor,menuWindow)){
+   contextPending=NO;lastGesture=@"原窗口已变化";return;
+  }
+  // Only replay once per new contact and only at the original anchor.
+  reopened=YES;lastGesture=@"正在恢复菜单";
+  pointer(kCGEventMouseMoved,anchor);
+  pointer(kCGEventRightMouseDown,anchor);pointer(kCGEventRightMouseUp,anchor);
+  AFTER(.15,if(serial!=self->menuSerial||![self sameContext])return;
+   if(!menuAt(self->sample,self->menuPID,NO)){self->contextPending=NO;self->lastGesture=@"菜单恢复失败";return;}
+   self->resuming=NO;self->lastGesture=@"菜单已恢复";
+   pointer(kCGEventMouseMoved,self->contextPos);
+   if(self->chooseLater)[self finishChoice];else if(!self->fingers.count)[self rememberHover];);
+ }else{
+  resuming=NO;
+  if(chooseLater)[self finishChoice];else {pointer(kCGEventMouseMoved,contextPos);if(!fingers.count)[self rememberHover];}
+ }
+}
+-(void)beginContext:(CGPoint)pos{
+ [self dropMirror];sessionToken++;
+ menuPID=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+ menuWindow=activeWindow(menuPID);menuFrame=CGRectZero;
+ AXUIElementRef win=(__bridge AXUIElementRef)menuWindow;
+ CGPoint origin;CGSize size;
+ id xy=attr(win,@"AXPosition"),wh=attr(win,@"AXSize");
+ if(xy&&wh&&AXValueGetValue((__bridge AXValueRef)xy,kAXValueCGPointType,&origin)&&AXValueGetValue((__bridge AXValueRef)wh,kAXValueCGSizeType,&size))menuFrame=CGRectMake(origin.x,origin.y,size.width,size.height);
+ menuSeen=resuming=chooseLater=reopened=NO;hoverTitle=nil;
+ anchor=contextPos=pos;contextTime=padTime;contextPending=YES;
+ NSUInteger serial=++menuSerial;
+ pointer(kCGEventRightMouseDown,pos);pointer(kCGEventRightMouseUp,pos);
+ NSUInteger token=sessionToken;
+ AFTER(.08,[self captureMenu:serial]);
+ AFTER(.19,[self watchMenu:token]);
+ AFTER(.35,if(!self->menuSeen)[self captureMenu:serial]);
+}
+-(void)releasePad{
+ if(dragging)pointer(kCGEventLeftMouseUp,dragPos);
+ dragging=NO;peak=0;[fingers removeAllObjects];
+}
+-(void)pad:(NSDictionary*)b{
+ NSNumber *i=b[@"id"];NSString *phase=b[@"phase"];NSPoint now=NSMakePoint([b[@"x"] doubleValue],[b[@"y"] doubleValue]);
+ padTime=NSProcessInfo.processInfo.systemUptime;clickSerial++;
+ if(contextPending&&![self sameContext]){contextPending=NO;[self releasePad];return;}
+ if([phase isEqual:@"cancel"]){menuSerial++;contextPending=NO;[self releasePad];return;}
+ if([phase isEqual:@"down"]){
+  if(!fingers.count){recent=padTime;travel=0;peak=0;}
+  fingers[i]=[NSValue valueWithPoint:now];peak=MAX(peak,fingers.count);maxTouches=MAX(maxTouches,peak);
+  if(contextPending&&peak==1&&!entries.count){
+   resuming=YES;chooseLater=NO;reopened=NO;
+   NSUInteger serial=++menuSerial;
+   AFTER(.055,[self resumeMenu:serial]);
+  }else if(contextPending&&peak>1){menuSerial++;resuming=NO;}
+  if(fingers.count==3){dragPos=cursor();travel=0;}
+  if(peak>3&&dragging){pointer(kCGEventLeftMouseUp,dragPos);dragging=NO;}
+  return;
+ }
+ if(!fingers[i])return;
+ if([phase isEqual:@"up"]){
+  [fingers removeObjectForKey:i];
+  if(dragging&&fingers.count<3){pointer(kCGEventLeftMouseUp,dragPos);dragging=NO;}
+  if(!fingers.count&&travel<10&&padTime-recent<.38){
+   BOOL right=peak==2&&preference(@"TrackpadRightClick",preference(@"com.apple.trackpad.enableSecondaryClick",NO));
+   if(contextPending&&peak==1){
+    if(!mirror&&entries.count&&!menuAt(sample,menuPID,NO)){
+     NSUInteger serial=menuSerial;
+     AFTER(.17,if(serial==self->menuSerial&&self->mirror&&[self sameContext]&&!self->resuming&&!self->fingers.count)[self confirmMirror]);
+     return;
+    }
+    if(mirror){if(!resuming)[self confirmMirror];}
+    else if(resuming)chooseLater=YES;else [self finishChoice];
+    return;
+   }
+   if(right||(peak==1&&preference(@"Clicking",preference(@"com.apple.mouse.tapBehavior",NO)))){
+    CGPoint pos=cursor();
+    if(right){lastGesture=@"辅助点按";[self beginContext:pos];}
+    else {pointer(kCGEventLeftMouseDown,pos);pointer(kCGEventLeftMouseUp,pos);}
+   }
+  }
+  if(!mirror&&!fingers.count&&peak==1&&contextPending&&!resuming)[self rememberHover];
+  return;
+ }
+ NSPoint prev=[fingers[i] pointValue];fingers[i]=[NSValue valueWithPoint:now];
+ if(peak!=fingers.count)return;
+ double dx=(now.x-prev.x)/peak,dy=(now.y-prev.y)/peak;travel+=hypot(dx,dy);
+ if(peak==2&&travel>=10&&!contextPending&&padTime-recent>.075){
+  int dir=[D objectForKey:@"com.apple.swipescrolldirection"]&&![D boolForKey:@"com.apple.swipescrolldirection"]?-1:1;
+  CGEventRef e=CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitPixel,2,(int)round(dy*dir),(int)round(dx*dir));
+  if(e){CGEventPost(kCGHIDEventTap,e);CFRelease(e);}
+ }else if(peak==1||peak==3){
+  if(peak==3)contextPending=NO;
+  CGPoint pos=peak==3?dragPos:(contextPending?contextPos:cursor());
+  if(peak==3&&!dragging){
+   if(travel<2)return;
+   if(!preference(@"TrackpadThreeFingerDrag",NO)){lastGesture=@"未读取到三指拖移开关";return;}
+   lastGesture=@"三指拖选";
+   pointer(kCGEventLeftMouseDown,pos);dragging=YES;
+  }
+  if(contextPending&&(travel<5||(mirror&&resuming)))return;
+  pos.x+=dx;pos.y+=dy;if(dragging)dragPos=pos;if(contextPending){contextPos=pos;contextTime=padTime;if(mirror){[self paintMirror];return;}if(resuming)return;}pointer(dragging?kCGEventLeftMouseDragged:kCGEventMouseMoved,pos);
+ }
+}
+-(void)userContentController:(WKUserContentController*)u didReceiveScriptMessage:(WKScriptMessage*)message{
+ if(!message.frameInfo.mainFrame||![message.body isKindOfClass:NSDictionary.class])return;
+ NSDictionary *b=message.body;NSString *t=b[@"type"];
+ if([t isEqual:@"ready"]){ready=YES;[self refresh];return;}
+ if(!panel.visible||sessionLocked)return;
+ if([t isEqual:@"padCancel"]){[self releasePad];return;}
+ if(![t isEqual:@"pad"]&&![t isEqual:@"padCancel"]){contextPending=NO;[self dropMirror];}
+ if([t isEqual:@"key"]||[t isEqual:@"text"])key(b[@"k"],b[@"mods"],[t isEqual:@"text"]);
+ else if([t isEqual:@"language"]){
+  TISInputSourceRef current=TISCopyCurrentKeyboardInputSource();
+  BOOL zh=!chinese(current);if(current)CFRelease(current);
+  BOOL ok=selectLang(zh);
+  AFTER(.15,TISInputSourceRef actual=TISCopyCurrentKeyboardInputSource();
+   BOOL matched=actual&&chinese(actual)==zh;
+   if(actual)CFRelease(actual);
+   [self js:[NSString stringWithFormat:@"languageResult(%d,%d)",zh,ok&&matched]]);
+ }
+ else if([t isEqual:@"lock"])[self pin:nil];
+ else if([t isEqual:@"hide"])[self hide];
+ else if([t isEqual:@"avoid"]){[D setBool:!ON(avoid) forKey:@"avoid"];[self place];}
+ else if([t isEqual:@"padStyle"]){[D setBool:[b[@"style"] intValue]==2 forKey:@"padOnly"];[D setBool:[b[@"style"] intValue]==1 forKey:@"floatPad"];[self place];}
+ else if([t isEqual:@"mode"]){[D setBool:NO forKey:@"padOnly"];[D setInteger:[b[@"mode"] integerValue] forKey:[self slot]];[self place];}
+ else if([t isEqual:@"sleep"]){[self hide];[NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/bin/pmset"] arguments:@[@"sleepnow"] error:nil terminationHandler:nil];}
+ else if([t isEqual:@"sound"])[[NSSound soundNamed:@"Tink"] play];
+ else if([t isEqual:@"pad"])[self pad:b];
+ else if([t isEqual:@"height"]&&mode==1){
+  NSRect f=NSScreen.screens.firstObject.visibleFrame,r=panel.frame;
+  CGFloat height=[b[@"height"] doubleValue];
+  r.size.height=round(MAX(.30*f.size.height,MIN(.70*f.size.height,height)));
+  r.origin.y=atTop?NSMaxY(f)-r.size.height:f.origin.y;
+  [panel setFrame:r display:YES];
+  [D setDouble:r.size.height/f.size.height forKey:[[self slot] stringByAppendingString:@"Height"]];
+ }
+ else if([t isEqual:@"drag"]||[t isEqual:@"resize"]){
+  NSRect f=NSScreen.screens.firstObject.visibleFrame,r=panel.frame;
+  double x=[b[@"dx"] doubleValue],y=[b[@"dy"] doubleValue];
+  if([t isEqual:@"drag"]){r.origin.x+=x;r.origin.y-=y;}
+  else{CGFloat top=NSMaxY(r);r.size.width=MAX(mode==4&&!ON(padOnly)?670:390,MIN(NSMaxX(f)-r.origin.x,r.size.width+x));r.size.height=MAX(285,MIN(top-f.origin.y,r.size.height+y));r.origin.y=top-r.size.height;}
+  r=NSConstrainRect(r,f);[panel setFrame:r display:YES];[D setObject:NSStringFromRect(r) forKey:[self frameName]];
+ }
+}
+-(void)change:(id)s{
+ NSString*k=[s isKindOfClass:NSMenuItem.class]?[s representedObject]:[s identifier];
+ if([k isEqual:@"floatPad"]||[k isEqual:@"padOnly"]){
+  [self releasePad];
+  if(mode<4)[D setInteger:mode==3?5:4 forKey:[self slot]];
+  if([k isEqual:@"floatPad"]&&ON(padOnly)){[D setBool:NO forKey:@"padOnly"];[D setBool:YES forKey:@"floatPad"];}
+  else [D setBool:![D boolForKey:k] forKey:k];
+  [self show];return;
+ }
+ if([k isEqual:@"bypass"]){ignorePhysical=!ignorePhysical;if(physical&&!ignorePhysical)[self hide];return;}
+ if([k isEqual:@"login"]){
+  NSError *err=nil;SMAppService *service=SMAppService.mainAppService;
+  if(service.status==SMAppServiceStatusEnabled)[service unregisterAndReturnError:&err];else [service registerAndReturnError:&err];
+  if(err)[[NSAlert alertWithError:err] runModal];
+ }else{
+  [D setBool:![D boolForKey:k] forKey:k];
+  if([k isEqual:@"closeOther"]) [self syncOther:ON(closeOther)];
+ }
+ [self place];if(prefs.visible)[self settings:nil];
+}
+-(void)reset:(id)s{for(NSString*k in @[@"LHeight",@"PHeight",@"L4",@"L5",@"P4",@"P5",@"L4plus",@"L5plus",@"P4plus",@"P5plus",@"L4only",@"L5only",@"P4only",@"P5only"])[D removeObjectForKey:k];[self place];}
+-(void)quit:(id)s{[NSApp terminate:nil];}
+-(NSMenu*)menu{
+ NSMenu*m=[[NSMenu alloc]initWithTitle:@"NotAKeyboard"];
+ void (^add)(NSString*,SEL,NSString*,BOOL)=^(NSString*t,SEL a,NSString*k,BOOL on){
+  NSMenuItem*j=[m addItemWithTitle:t action:a keyEquivalent:@""];j.target=self;j.representedObject=k;j.state=on;
+ };
+ [m addItemWithTitle:[NSString stringWithFormat:@"Build 11 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
+ add(panel.visible?@"隐藏键盘":@"显示键盘",@selector(toggle:),nil,NO);
+ add(@"锁定键盘",@selector(pin:),nil,locked);
+ [m addItemWithTitle:[NSString stringWithFormat:@"输入检测 · %@   /   %@",lastHit?:@"等待点按",lastGesture?:@"等待手势"] action:nil keyEquivalent:@""];
+ [m addItemWithTitle:[NSString stringWithFormat:@"触摸板最多检测到 %lu 指 · 三指拖移%@ · 双指辅助点按%@",(unsigned long)maxTouches,preference(@"TrackpadThreeFingerDrag",NO)?@"开":@"关",preference(@"TrackpadRightClick",preference(@"com.apple.trackpad.enableSecondaryClick",NO))?@"开":@"关"] action:nil keyEquivalent:@""];
+ if(physical){
+  NSString *kind=[sourceKind isEqual:@"cover"]?@"磁吸":([sourceKind isEqual:@"usb"]?@"USB":@"蓝牙");
+  [m addItemWithTitle:[NSString stringWithFormat:@"检测到%@键盘",kind] action:nil keyEquivalent:@""];
+  add(@"临时忽略实体键盘（重启应用后重置）",@selector(change:),@"bypass",ignorePhysical);
+ }
+ [m addItem:NSMenuItem.separatorItem];NSInteger i=0;
+ for(NSString*t in @[@"标准 26 键",@"分离 26 键",@"分离 9 键",@"悬浮 26 键",@"悬浮 9 键"]){
+  ++i;add(t,@selector(mode:),nil,i==mode);m.itemArray.lastObject.tag=i;
+ }
+ [m addItem:NSMenuItem.separatorItem];
+ add(@"悬浮键盘附带触摸板",@selector(change:),@"floatPad",mode>=4&&ON(floatPad)&&!ON(padOnly));
+ add(@"仅显示悬浮触摸板",@selector(change:),@"padOnly",mode>=4&&ON(padOnly));
+ add(@"自动避让输入框",@selector(change:),@"avoid",ON(avoid));
+ add(@"显示功能键行",@selector(change:),@"fn",ON(fn));
+ add(@"关闭其他软键盘",@selector(change:),@"closeOther",ON(closeOther));
+ [m addItem:NSMenuItem.separatorItem];add(@"设置…",@selector(settings:),nil,NO);add(@"关于 NotAKeyboard",@selector(about:),nil,NO);
+ add(@"退出 NotAKeyboard",@selector(quit:),nil,NO);return m;
+}
+-(NSMenu*)applicationDockMenu:(NSApplication*)a{return [self menu];}
+-(void)status:(id)s{
+ NSEvent*e=NSApp.currentEvent;
+ if(e.type==NSEventTypeRightMouseUp||(e.modifierFlags&NSEventModifierFlagControl)){
+  [[self menu] popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,item.button.bounds.size.height) inView:item.button];
+ }else [self toggle:nil];
+}
+-(void)longPress:(NSPressGestureRecognizer*)g{if(g.state==NSGestureRecognizerStateBegan)[[self menu] popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,28) inView:item.button];}
+-(BOOL)applicationShouldHandleReopen:(NSApplication*)app hasVisibleWindows:(BOOL)v{[self toggle:nil];return NO;}
+-(NSWindow*)window:(NSString*)name width:(CGFloat)w height:(CGFloat)h{
+ NSWindow*x=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,w,h) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
+ x.title=name;x.releasedWhenClosed=NO;x.appearance=[NSAppearance appearanceNamed:NSAppearanceNameAqua];[x center];return x;
+}
+-(void)link:(id)s{openURL(@"https://github.com/Vam-lzy");}
+-(void)about:(id)s{
+ if(!about){
+  about=[self window:@"关于 NotAKeyboard" width:520 height:468];
+  NSImageView*i=[NSImageView imageViewWithImage:NSApp.applicationIconImage];i.frame=NSMakeRect(180,312,160,150);[about.contentView addSubview:i];
+  NSArray*lines=@[@"NotAKeyboard",@"版本 V0.1",@"为平板上的 macOS 设计的触控键盘。",@"支持全键盘与九宫格拼音，可分离、悬浮。",@"用分离键盘中央的触摸板控制指针，",@"长按睡眠键 1 秒即可让 Mac 睡眠。",@"@Vam-lzy"];
+  int y[]={266,233,188,157,126,95,50};
+  for(int j=0;j<7;j++){NSTextField*l=[NSTextField labelWithString:lines[j]];l.alignment=NSTextAlignmentCenter;l.font=j?[NSFont systemFontOfSize:17]:[NSFont boldSystemFontOfSize:33];l.frame=NSMakeRect(5,y[j],510,j?26:43);[about.contentView addSubview:l];}
+  NSButton *link=[NSButton buttonWithTitle:@"https://github.com/Vam-lzy  ↗" target:self action:@selector(link:)];link.bordered=NO;link.contentTintColor=NSColor.linkColor;link.frame=NSMakeRect(70,14,380,32);[about.contentView addSubview:link];
+ }
+ [NSApp activateIgnoringOtherApps:YES];[about makeKeyAndOrderFront:nil];
+}
+-(void)access:(id)s{openURL(@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");}
+-(void)track:(id)s{openURL(@"x-apple.systempreferences:com.apple.preference.trackpad");}
+-(void)opacity:(NSSlider*)s{panel.alphaValue=s.doubleValue;[D setDouble:s.doubleValue forKey:@"alpha"];}
+-(void)settings:(id)s{
+ if(!prefs)prefs=[self window:@"NotAKeyboard 设置" width:610 height:556];
+ NSView*v=prefs.contentView;for(NSView*x in v.subviews.copy)[x removeFromSuperview];
+ NSArray *items=@[@[@"login",@"登录后启动"],@[@"avoid",@"自动避让输入框"],@[@"fn",@"显示 F1 – F12 功能键行"],@[@"sound",@"按键音"],@[@"closeOther",@"关闭其他软键盘"]];
+ int y=456;
+ for(NSArray*a in items){
+  NSSwitch*w=[[NSSwitch alloc]initWithFrame:NSMakeRect(530,y,52,30)];w.identifier=a[0];w.state=[a[0] isEqual:@"login"]?SMAppService.mainAppService.status==SMAppServiceStatusEnabled:[D boolForKey:a[0]];w.target=self;w.action=@selector(change:);[v addSubview:w];
+  NSTextField*l=[NSTextField labelWithString:a[1]];l.font=[NSFont systemFontOfSize:16];l.frame=NSMakeRect(25,y+3,495,24);[v addSubview:l];y-=46;
+ }
+ NSArray*notes=@[@"始终保留 macOS 系统键盘。第三方应用可能由系统重新启动。",(physical&&!ignorePhysical)?@"已连接实体键盘 · 仅允许手动打开":@"蓝牙或磁吸键盘接入时解除锁定并收起。",@"横竖屏分别记忆布局和悬浮位置。触摸板支持移动、轻点及滚动。",@"键盘不透明度"];
+ for(NSString*t in notes){NSTextField*l=[NSTextField labelWithString:t];l.textColor=NSColor.secondaryLabelColor;l.frame=NSMakeRect(25,y+6,575,22);[v addSubview:l];y-=34;}
+ NSSlider*sl=[NSSlider sliderWithValue:panel.alphaValue minValue:.55 maxValue:1 target:self action:@selector(opacity:)];sl.frame=NSMakeRect(170,131,390,26);[v addSubview:sl];
+ NSArray *names=@[@"恢复键盘尺寸",@"系统触控板设置",@"辅助功能授权",@"关于"];
+ int j=0;for(NSString*k in @[@"reset:",@"track:",@"access:",@"about:"]){
+  NSButton*b=[NSButton buttonWithTitle:names[j] target:self action:NSSelectorFromString(k)];b.frame=NSMakeRect(14+148*j++,66,142,36);[v addSubview:b];}
+ NSTextField*msg=[NSTextField labelWithString:AXIsProcessTrusted()?@"辅助功能已授权":@"请在系统设置中允许辅助功能，然后退出并重新打开应用。"];msg.frame=NSMakeRect(25,21,575,25);[v addSubview:msg];
+ [NSApp activateIgnoringOtherApps:YES];[prefs makeKeyAndOrderFront:nil];
+}
+-(void)secure:(NSNotification*)n{sessionLocked=YES;[self watchEditor];[self hide];}
+-(void)awake:(NSNotification*)n{sessionLocked=NO;[self watchEditor];[self checkHardware];}
+-(void)webViewWebContentProcessDidTerminate:(WKWebView*)view{
+ ready=NO;[self syncOther:NO];[view reload];
+}
+-(void)applicationDidFinishLaunching:(NSNotification*)note{
+ [D registerDefaults:@{@"avoid":@YES,@"fn":@YES,@"alpha":@1,@"L":@1,@"P":@1}];
+ fingers=[NSMutableDictionary new];
+ codes=@{@"A":@0,@"S":@1,@"D":@2,@"F":@3,@"H":@4,@"G":@5,@"Z":@6,@"X":@7,@"C":@8,@"V":@9,@"B":@11,@"Q":@12,@"W":@13,@"E":@14,@"R":@15,@"Y":@16,@"T":@17,@"1":@18,@"2":@19,@"3":@20,@"4":@21,@"6":@22,@"5":@23,@"=":@24,@"9":@25,@"7":@26,@"-":@27,@"8":@28,@"0":@29,@"]":@30,@"O":@31,@"U":@32,@"[":@33,@"I":@34,@"P":@35,@"↵":@36,@"L":@37,@"J":@38,@"'":@39,@"K":@40,@";":@41,@"\\":@42,@",":@43,@"/":@44,@"N":@45,@"M":@46,@".":@47,@"⇥":@48,@"空格":@49,@"~":@50,@"⌫":@51,@"esc":@53,@"F1":@122,@"F2":@120,@"F3":@99,@"F4":@118,@"F5":@96,@"F6":@97,@"F7":@98,@"F8":@100,@"F9":@101,@"F10":@109,@"F11":@103,@"F12":@111,@"←":@123,@"→":@124,@"↓":@125,@"↑":@126};
+ panel=[[Panel alloc]initWithContentRect:NSMakeRect(0,0,920,400) styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+ panel.backgroundColor=NSColor.clearColor;panel.opaque=NO;panel.hidesOnDeactivate=NO;panel.level=NSFloatingWindowLevel+3;panel.alphaValue=[D doubleForKey:@"alpha"];
+ panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary|NSWindowCollectionBehaviorStationary;
+ WKWebViewConfiguration*c=[WKWebViewConfiguration new];[c.userContentController addScriptMessageHandler:self name:@"native"];
+ web=[[WKWebView alloc]initWithFrame:panel.contentView.bounds configuration:c];web.navigationDelegate=self;web.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;web.underPageBackgroundColor=NSColor.clearColor;[panel.contentView addSubview:web];
+ Surface *surface=[[Surface alloc]initWithFrame:panel.contentView.bounds];surface.autoresizingMask=web.autoresizingMask;
+ Fingers *g=[[Fingers alloc]initWithTarget:nil action:nil];g.allowedTouchTypes=NSTouchTypeMaskDirect;g.delaysPrimaryMouseButtonEvents=YES;[surface addGestureRecognizer:g];[panel.contentView addSubview:surface];
+ __weak App*weak=self;
+ surface.input=^(NSInteger i,NSString*p,NSPoint n){
+  App*a=weak;if(!a)return;
+  double now=NSProcessInfo.processInfo.systemUptime;
+  if(i==-1){
+   if(([a sameContext]&&now-a->lastDirect<.6)||now-a->lastDirect<.35)return;
+   if([p isEqual:@"down"])a->mouseActive=YES;
+   if(!a->mouseActive)return;
+   if([p isEqual:@"up"])a->mouseActive=NO;
+  }else{
+   a->lastDirect=now;
+   if(a->mouseActive){a->mouseActive=NO;[a js:@"cancelTouches()"];}
+   if(i==-2){[a js:@"cancelTouches()"];return;}
+  }
+  a->clickSerial++;
+  [weak js:[NSString stringWithFormat:@"touch(%ld,'%@',%f,%f,performance.now())",(long)i,p,n.x,n.y]];};
+ NSURL*r=NSBundle.mainBundle.resourceURL;[web loadFileURL:[r URLByAppendingPathComponent:@"index.html"] allowingReadAccessToURL:r];
+ item=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];item.button.image=[NSImage imageWithSystemSymbolName:@"keyboard" accessibilityDescription:@"NotAKeyboard"];item.button.target=self;item.button.action=@selector(status:);[item.button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];item.button.toolTip=@"点按显示或收起，右键打开设置";
+ [item.button addGestureRecognizer:[[NSPressGestureRecognizer alloc]initWithTarget:self action:@selector(longPress:)]];
+ NSMenu*bar=[NSMenu new];NSMenuItem*top=[NSMenuItem new];[bar addItem:top];NSMenu*sub=[NSMenu new];top.submenu=sub;[sub addItemWithTitle:@"关于 NotAKeyboard" action:@selector(about:) keyEquivalent:@""].target=self;[sub addItemWithTitle:@"设置…" action:@selector(settings:) keyEquivalent:@","].target=self;[sub addItemWithTitle:@"退出 NotAKeyboard" action:@selector(quit:) keyEquivalent:@"q"].target=self;NSApp.mainMenu=bar;
+ [self place];physical=hardware();
+ [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidActivateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*n){[weak watchEditor];}];
+ [self watchEditor];
+ lastTrust=AXIsProcessTrusted();
+ [self syncOther:ON(closeOther)];
+ [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer*t){[weak checkHardware];[weak syncOther:ON(closeOther)];}];
+ [NSDistributedNotificationCenter.defaultCenter addObserverForName:(__bridge NSString*)kTISNotifySelectedKeyboardInputSourceChanged object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if(ON(closeOther))[weak syncOther:YES];}];
+ [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(screen:) name:NSApplicationDidChangeScreenParametersNotification object:nil];
+ [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(secure:) name:@"com.apple.screenIsLocked" object:nil];
+ [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(awake:) name:@"com.apple.screenIsUnlocked" object:nil];
+ // Dock activation and return to the editor are not outside taps.
+ void (^clicked)(void)=^{dispatch_async(dispatch_get_main_queue(),^{[weak probe:YES point:NSEvent.mouseLocation];});};
+ monitor=[NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown handler:^(NSEvent*e){
+  if(e.CGEvent&&CGEventGetIntegerValueField(e.CGEvent,kCGEventSourceUserData)!=0x4e414b)[weak probe:NO point:(e.window?[e.window convertPointToScreen:e.locationInWindow]:e.locationInWindow)];
+ }];
+ SEL sel=NSSelectorFromString(@"addBackgroundTouchMonitorWithHandler:");
+ if([NSEvent respondsToSelector:sel])background=((id(*)(id,SEL,id))objc_msgSend)(NSEvent.class,sel,clicked);
+ AFTER(5,if(!self->ready){[self->web reload];});
+ if(!AXIsProcessTrusted()){[self settings:nil];AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES});}
+}
+@end
+int main(int argc,const char**argv){@autoreleasepool{NSApplication *a=NSApplication.sharedApplication;static App *delegate;delegate=[App new];a.delegate=delegate;[a setActivationPolicy:NSApplicationActivationPolicyRegular];[a run];return 0;}}
