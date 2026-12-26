@@ -2,6 +2,8 @@
 
 **V0.1 · Build 11 · macOS arm64**
 
+[下载 NotAKeyboard V0.1 · ARM64 版（DMG）](https://github.com/Vam-lzy/NotAKeyboard/releases/download/v0.1/NotAKeyboard-V0.1-arm64.dmg)
+
 > 本版面向 Erhai V0.17 用户。以下图片为布局示意，实际界面以 Build 11 为准。锁屏输入和原生虚拟 HID 触摸板尚未提供。
 
 为在一加平板 2 Pro 上运行 macOS 的用户设计的触控键盘。横屏时可以双手分离打字，在中间移动鼠标。竖屏时可以把九键缩成小窗，或只留下触摸板。
@@ -12,12 +14,12 @@
 
 适配目标为 [onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos) 的触屏环境。最低编译目标为 macOS 14，实际触控依赖设备驱动。Intel Mac 和其他触屏设备未经验证。
 
-1. 从仓库的 Releases 下载 `NotAKeyboard-V0.1-b11-arm64.zip` 并解压。升级前从菜单栏退出正在运行的 NotAKeyboard。
-2. 双击 `Install.command`。脚本会验证应用，将已有的同标识版本打包备份至 `~/Applications`，然后安装并打开新版。也可以手动把应用拖到该目录。请只保留一个正在使用的版本。
-3. 在「系统设置 → 隐私与安全性 → 辅助功能」允许 NotAKeyboard，然后退出并重新打开。若更新后菜单仍显示未授权，移除旧条目，再添加当前的 `~/Applications/NotAKeyboard.app`。
+1. 退出正在运行的 NotAKeyboard。升级前请自行备份旧版。若曾用 Install.command 安装，请将 `~/Applications` 中的旧版移到备份目录，避免同时保留两个启动入口。
+2. 双击打开 DMG，把 **NotAKeyboard.app** 拖到窗口中的 **Applications（应用程序）**，复制完成后推出磁盘映像。
+3. 从「应用程序」打开 NotAKeyboard，在「系统设置 → 隐私与安全性 → 辅助功能」中允许访问，再退出并重新打开应用。若旧授权失效，请移除旧条目并添加 `/Applications/NotAKeyboard.app`。
 4. 断开实体键盘，打开「文本编辑」，点正文试打。建议确认可以输入后再开启「关闭其他软键盘」。
 
-此测试版采用临时签名，未经 Apple 公证。请先核对发布页提供的 SHA-256。若系统阻止打开，建议审阅源码后本地构建。无需关闭系统安全防护。
+本版采用临时签名，未经 Apple 公证。请先核对发布页提供的 SHA-256。若系统阻止打开，建议审阅源码后本地构建。无需关闭系统安全防护。
 
 ## 使用方式
 
@@ -54,7 +56,7 @@
 
 「关闭其他软键盘」仅针对 ErhaiTouchKeyboard 的面板输入源，不卸载原应用，不关闭系统辅助功能键盘。关闭选项或正常退出时尝试恢复原先状态。
 
-回退时先退出应用，将新版移出应用目录，再解压安装时生成的备份。卸载前请关闭登录启动、关闭「关闭其他软键盘」，退出应用并撤销辅助功能权限。
+回退时先退出应用，将新版移出应用目录，再恢复之前备份的应用。卸载前请关闭登录启动、关闭「关闭其他软键盘」，退出应用并撤销辅助功能权限。
 
 ## 从源码构建
 
