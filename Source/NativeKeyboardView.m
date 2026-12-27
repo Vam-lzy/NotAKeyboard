@@ -2,6 +2,7 @@
 #import "KeyboardData.h"
 #import <QuartzCore/QuartzCore.h>
 
+static const NSTimeInterval SleepHoldDuration=1.5;
 @interface KBItem : NSObject
 @property (nonatomic, assign) CGRect rect;
 @property (nonatomic, copy) NSString *kid;
@@ -1062,7 +1063,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
 
 - (void)drawKeyItem:(KBItem *)it theme:(KBTheme *)th {
     CGRect r = it.rect;
-    BOOL pressed = [self isKeyPressed:it.kid];
+    BOOL pressed = ![it.kid isEqual:@"sleep"] && [self isKeyPressed:it.kid];
     NSInteger modState = [_mods[it.kid] integerValue];
     BOOL sticky = (modState > 0);
     CGFloat rad = (it.isPill || it.isIcon || it.isTool) ? 9.0 : (it.isChip ? 7.0 : MIN(10.0, r.size.height * 0.2));
@@ -1074,7 +1075,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
     }
 
     BOOL glassTile = _glass && !it.active && !it.isCand && it.style != KBKeyStyleReturn
-        && it.style != KBKeyStyleAccent && ![it.kid isEqual:@"sleep"];
+        && it.style != KBKeyStyleAccent;
     // Background & shadow
     if (it.isCand && !it.active && !pressed && ![it.kid isEqual:@"prev"] && ![it.kid isEqual:@"next"] && !_expanded) {
         // Clean flat candidate item in strip
@@ -1153,17 +1154,24 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
 
     if (it.isIcon && it.symbol.length) {
         CGFloat side=MIN(r.size.width,r.size.height);
-        if ([it.kid isEqual:@"sleep"]) {
-            fg=NSColor.whiteColor;
-            fillRoundRect(nil,r,side/2,[NSColor colorWithSRGBRed:.04 green:.14 blue:.39 alpha:1]);
-            if (_sleepHolding) {
-                CGFloat progress=MIN(1,MAX(0,NSProcessInfo.processInfo.systemUptime-_sleepStart));
-                NSBezierPath *arc=[NSBezierPath bezierPath];
-                [arc appendBezierPathWithArcWithCenter:NSMakePoint(CGRectGetMidX(r),CGRectGetMidY(r)) radius:side/2-2 startAngle:-90 endAngle:-90+360*progress clockwise:NO];
-                arc.lineWidth=3;[[NSColor colorWithSRGBRed:.12 green:.8 blue:1 alpha:1] setStroke];[arc stroke];
+        CGFloat fontSize=MIN(23,side*.54);
+        [self drawTintedSymbol:it.symbol inRect:r pt:fontSize weight:NSFontWeightMedium color:fg];
+        if (_sleepHolding && [it.kid isEqual:@"sleep"]) {
+            CGFloat progress=MIN(1,MAX(0,(NSProcessInfo.processInfo.systemUptime-_sleepStart)/SleepHoldDuration));
+            CGFloat wave=side*.045*sin(M_PI*progress);
+            CGFloat level=CGRectGetMaxY(r)-side*(.19+.62*progress);
+            NSBezierPath *water=[NSBezierPath bezierPath];
+            [water moveToPoint:NSMakePoint(r.origin.x,CGRectGetMaxY(r))];
+            for(int j=0;j<=32;j++){
+                CGFloat u=j/32.0;
+                [water lineToPoint:NSMakePoint(r.origin.x+side*u,level+wave*sin(2*M_PI*(u+progress*3)))];
             }
+            [water lineToPoint:NSMakePoint(CGRectGetMaxX(r),CGRectGetMaxY(r))];
+            [water closePath];
+            [NSGraphicsContext saveGraphicsState];[water addClip];
+            [self drawTintedSymbol:@"moon.stars.fill" inRect:r pt:fontSize weight:NSFontWeightMedium color:NSColor.systemBlueColor];
+            [NSGraphicsContext restoreGraphicsState];
         }
-        [self drawTintedSymbol:it.symbol inRect:r pt:MIN(23,side*.54) weight:NSFontWeightMedium color:fg];
         return;
     }
 
@@ -1790,6 +1798,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         KBItem *hit = [self hitTestPoint:pt scrollKind:&scrollKind];
         if (!hit || !hit.kid.length) return;
         if (_touches[key]) [self cancelAllTouches];
+        if (_sleepHolding && [hit.kid isEqual:@"sleep"]) return;
 
         if ([hit.kid isEqual:@"drag"] && _openMenu.length) {
             _openMenu = @""; [self rebuildLayout];
@@ -1811,9 +1820,10 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         if ([hit.kid isEqual:@"sleep"]) {
             _sleepHolding = YES; _sleepStart = now;
             _sleepAnimTimer = scheduleCommonTimer(0.04, YES, ^(NSTimer *tm) { [weak setNeedsDisplay:YES]; });
-            t.timer = scheduleCommonTimer(1.0, NO, ^(NSTimer *tm) {
+            t.timer = scheduleCommonTimer(SleepHoldDuration, NO, ^(NSTimer *tm) {
                 NativeKeyboardView *s = weak;
-                if (s && s->_touches[key] == t && hypot(t.pt.x - t.startPt.x, t.pt.y - t.startPt.y) < 18) {
+                if (s && s->_sleepHolding && s.window.visible && s->_touches[key] == t && CGRectContainsPoint(t.originRect,t.pt)) {
+                    [s setNeedsDisplay:YES];[s displayIfNeeded];
                     [s stopSleepAnim];
                     [s.delegate kbSleep];
                 }
@@ -1930,7 +1940,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
             _symScrollY = MAX(0, MIN(_symMaxScrollY, _symScrollY - dy));
             [self setNeedsDisplay:YES];
         }
-        if ([t.kid isEqual:@"sleep"] && hypot(pt.x - t.startPt.x, pt.y - t.startPt.y) > 18) {
+        if ([t.kid isEqual:@"sleep"] && !CGRectContainsPoint(t.originRect,pt)) {
             [t.timer invalidate];
             [self stopSleepAnim];
             [self setNeedsDisplay:YES];

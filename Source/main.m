@@ -13,6 +13,8 @@ static NSRect NSConstrainRect(NSRect r,NSRect f){r.size.width=MIN(r.size.width,f
 #define ON(k) [D boolForKey:@#k]
 #define AFTER(t,...) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((t)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{__VA_ARGS__;})
 static void openURL(NSString*s){[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:s]];}
+#import "RightButton.h"
+static BOOL pressDictation(void);
 static NSDictionary *codes;
 static void key(NSString*k,NSArray*m,BOOL text){
  if(!AXIsProcessTrusted()||!k.length)return;
@@ -36,6 +38,7 @@ static void key(NSString*k,NSArray*m,BOOL text){
    if(![task launchAndReturnError:nil])key(@"↑",@[@"control"],NO);
    return;
   }
+  if(n==5&&pressDictation())return;
   if(n==4){key(@"空格",@[@"command"],NO);return;}
  }
  if(!text&&!codes[k])return;
@@ -49,6 +52,30 @@ static void key(NSString*k,NSArray*m,BOOL text){
 }
 static id attr(AXUIElementRef e,NSString*k){
  CFTypeRef a=NULL;if(e)AXUIElementCopyAttributeValue(e,(__bridge CFStringRef)k,&a);return CFBridgingRelease(a);
+}
+// Invoke only the system dictation command in the front application's Edit menu.
+static BOOL pressDictation(void){
+ pid_t pid=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+ if(pid<=0||pid==getpid())return NO;
+ AXUIElementRef app=AXUIElementCreateApplication(pid);
+ AXUIElementSetMessagingTimeout(app,.12);
+ id bar=attr(app,@"AXMenuBar");CFRelease(app);
+ if(!bar)return NO;
+ for(id root in attr((__bridge AXUIElementRef)bar,@"AXChildren")){
+  NSString *title=attr((__bridge AXUIElementRef)root,@"AXTitle");
+  if(![@[@"编辑",@"編輯",@"Edit"] containsObject:title?:@""])continue;
+  for(id menu in attr((__bridge AXUIElementRef)root,@"AXChildren")){
+   for(id entry in attr((__bridge AXUIElementRef)menu,@"AXChildren")){
+    AXUIElementRef item=(__bridge AXUIElementRef)entry;
+    NSString *name=attr(item,@"AXTitle");
+    if(!name.length)continue;
+    name=[name stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"… ."]];
+    if(![@[@"开始听写",@"停止听写",@"结束听写",@"開始聽寫",@"停止聽寫",@"結束聽寫",@"Start Dictation",@"Stop Dictation",@"End Dictation"] containsObject:name])continue;
+    return AXUIElementPerformAction(item,kAXPressAction)==kAXErrorSuccess;
+   }
+  }
+ }
+ return NO; // Native F5 remains available as a user-configured shortcut.
 }
 static void prepareAX(void){
  NSRunningApplication*a=NSWorkspace.sharedWorkspace.frontmostApplication;
@@ -251,7 +278,7 @@ static BOOL hardware(void){
 -(void)updateHealth{
  BOOL trust=AXIsProcessTrusted();
  if(trust!=lastTrust){lastTrust=trust;if(trust&&ON(closeOther))[self syncOther:YES];[self watchEditor];if(prefs.visible)[self settings:nil];}
- NSString *state=[NSString stringWithFormat:@"B17-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
+ NSString *state=[NSString stringWithFormat:@"B18-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
  if(![[D stringForKey:@"health"] isEqual:state])[D setObject:state forKey:@"health"];
 }
 -(BOOL)isDarkAppearance{
@@ -397,7 +424,7 @@ static BOOL hardware(void){
  }
 }
 -(void)applicationWillTerminate:(NSNotification*)n{
- [self releasePad];[self syncOther:NO];[rime shutdown];
+ closeRightDevice();[self releasePad];[self syncOther:NO];[rime shutdown];
  if(hidMgr){IOHIDManagerClose(hidMgr,kIOHIDOptionsTypeNone);CFRelease(hidMgr);hidMgr=NULL;}
  if(coverNotif){IOObjectRelease(coverNotif);coverNotif=0;}
  if(ioPort){IONotificationPortDestroy(ioPort);ioPort=NULL;}
@@ -778,7 +805,7 @@ static BOOL rectOf(id node,CGRect *out){
  menuSeen=resuming=chooseLater=reopened=NO;hoverTitle=nil;
  anchor=contextPos=pos;contextTime=padTime;contextPending=YES;
  NSUInteger serial=++menuSerial;
- pointer(kCGEventRightMouseDown,pos);pointer(kCGEventRightMouseUp,pos);
+ if(!sendRightClick()){pointer(kCGEventRightMouseDown,pos);pointer(kCGEventRightMouseUp,pos);}
  NSUInteger token=sessionToken;
  AFTER(.08,[self captureMenu:serial]);
  AFTER(.19,[self watchMenu:token]);
@@ -1062,14 +1089,19 @@ static double padScaleForLevel(NSInteger lv){
 }
 -(void)reset:(id)s{minimized=NO;for(NSString*k in @[@"LHeight",@"PHeight",@"LSplitHeight",@"PSplitHeight",@"LBallPos",@"PBallPos",@"L4",@"L5",@"P4",@"P5",@"L4plus",@"L5plus",@"P4plus",@"P5plus",@"L4only",@"L5only",@"P4only",@"P5only"])[D removeObjectForKey:k];[self place];}
 -(void)quit:(id)s{[NSApp terminate:nil];}
+-(void)loginKeyboard:(id)sender{
+ openURL(@"x-apple.systempreferences:com.apple.Lock-Screen-Settings.extension");
+}
 -(NSMenu*)menu{
  NSMenu*m=[[NSMenu alloc]initWithTitle:@"NotAKeyboard"];
  void (^add)(NSString*,SEL,NSString*,BOOL)=^(NSString*t,SEL a,NSString*k,BOOL on){
   NSMenuItem*j=[m addItemWithTitle:t action:a keyEquivalent:@""];j.target=self;j.representedObject=k;j.state=on;
  };
- [m addItemWithTitle:[NSString stringWithFormat:@"Native 17 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
+ [m addItemWithTitle:[NSString stringWithFormat:@"Native 18 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
  add(panel.visible&&!minimized&&!behind?@"隐藏键盘":@"显示键盘",@selector(toggle:),nil,NO);
  add(minimized?@"从悬浮球展开":@"缩成悬浮球",@selector(toggleBall:),nil,minimized);
+ [m addItemWithTitle:[@"右键 · " stringByAppendingString:rightStatus?:@"CGEvent"] action:nil keyEquivalent:@""];
+ add(@"登录窗口 · 系统辅助功能键盘设置…",@selector(loginKeyboard:),nil,NO);
  add(@"锁定键盘",@selector(pin:),nil,locked);
  [m addItemWithTitle:[NSString stringWithFormat:@"输入检测 · %@   /   %@",lastHit?:@"等待点按",lastGesture?:@"等待手势"] action:nil keyEquivalent:@""];
  [m addItemWithTitle:[NSString stringWithFormat:@"触摸板最多检测到 %lu 指 · 三指拖移%@ · 双指辅助点按%@",(unsigned long)maxTouches,preference(@"TrackpadThreeFingerDrag",NO)?@"开":@"关",preference(@"TrackpadRightClick",preference(@"com.apple.trackpad.enableSecondaryClick",NO))?@"开":@"关"] action:nil keyEquivalent:@""];
@@ -1188,8 +1220,8 @@ static double padScaleForLevel(NSInteger lv){
  NSTextField*msg=[NSTextField labelWithString:AXIsProcessTrusted()?@"辅助功能已授权":@"请在系统设置中允许辅助功能，然后退出并重新打开应用。"];msg.frame=NSMakeRect(25,18,575,24);[v addSubview:msg];
  [NSApp activateIgnoringOtherApps:YES];[prefs makeKeyAndOrderFront:nil];
 }
--(void)secure:(NSNotification*)n{sessionLocked=YES;[self watchEditor];[self hide];}
--(void)awake:(NSNotification*)n{sessionLocked=NO;if(ON(closeOther))[self syncOther:YES];[self watchEditor];[self checkHardware];}
+-(void)secure:(NSNotification*)n{sessionLocked=YES;closeRightDevice();[kbView cancelAllTouches];[self watchEditor];[self hide];}
+-(void)awake:(NSNotification*)n{sessionLocked=NO;startRightDevice();if(ON(closeOther))[self syncOther:YES];[self watchEditor];[self checkHardware];}
 -(void)applicationDidFinishLaunching:(NSNotification*)note{
  [D registerDefaults:@{@"avoid":@YES,@"fn":@YES,@"alpha":@1,@"L":@1,@"P":@1,@"padSpeed":@2,@"glassBlur":@82,@"glassClear":@65}];
  fingers=[NSMutableDictionary new];
@@ -1316,7 +1348,7 @@ static double padScaleForLevel(NSInteger lv){
    }
   }
   [a->kbView handleTouchId:i phase:p point:n];};
- ready=YES;
+ ready=YES;startRightDevice();
  item=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];item.button.image=[NSImage imageWithSystemSymbolName:@"keyboard" accessibilityDescription:@"NotAKeyboard"];item.button.target=self;item.button.action=@selector(status:);[item.button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];item.button.toolTip=@"点按显示或收起，右键打开设置";
  [item.button addGestureRecognizer:[[NSPressGestureRecognizer alloc]initWithTarget:self action:@selector(longPress:)]];
  NSMenu*bar=[NSMenu new];NSMenuItem*top=[NSMenuItem new];[bar addItem:top];NSMenu*sub=[NSMenu new];top.submenu=sub;[sub addItemWithTitle:@"关于 NotAKeyboard" action:@selector(about:) keyEquivalent:@""].target=self;[sub addItemWithTitle:@"设置…" action:@selector(settings:) keyEquivalent:@","].target=self;[sub addItemWithTitle:@"退出 NotAKeyboard" action:@selector(quit:) keyEquivalent:@"q"].target=self;NSApp.mainMenu=bar;
