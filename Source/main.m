@@ -283,7 +283,7 @@ static BOOL hardware(void){
 -(void)updateHealth{
  BOOL trust=AXIsProcessTrusted();
  if(trust!=lastTrust){lastTrust=trust;if(trust&&ON(closeOther))[self syncOther:YES];[self watchEditor];if(prefs.visible)[self settings:nil];}
- NSString *state=[NSString stringWithFormat:@"B20-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
+ NSString *state=[NSString stringWithFormat:@"B21-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
  if(![[D stringForKey:@"health"] isEqual:state])[D setObject:state forKey:@"health"];
 }
 -(BOOL)isDarkAppearance{
@@ -1012,6 +1012,13 @@ static double padScaleForLevel(NSInteger lv){
 }
 -(void)reset:(id)s{minimized=NO;for(NSString*k in @[@"LHeight",@"PHeight",@"LSplitHeight",@"PSplitHeight",@"LBallPos",@"PBallPos",@"L4",@"L5",@"P4",@"P5",@"L4plus",@"L5plus",@"P4plus",@"P5plus",@"L4only",@"L5only",@"P4only",@"P5only"])[D removeObjectForKey:k];[self place];}
 -(void)quit:(id)s{[NSApp terminate:nil];}
+-(void)loginPanel:(id)sender{
+ NSURL *url=[NSBundle.mainBundle URLForResource:@"NotAKeyboard" withExtension:@"ascconfig"];
+ NSAlert *a=[NSAlert new];a.messageText=@"NotAKeyboard · 登录布局（实验）";
+ a.informativeText=@"在系统面板编辑器中导入此面板并保存。使用 ABC 输入源，先在桌面测试大小写和符号。再到锁定屏幕的登录窗口无障碍选项启用系统键盘。自定义面板在登录窗口的可用性尚未验证，请保留默认键盘。";
+ [a addButtonWithTitle:@"在访达中显示"];[a addButtonWithTitle:@"取消"];
+ if([a runModal]==NSAlertFirstButtonReturn && url)[NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[url]];
+}
 -(void)loginKeyboard:(id)sender{
  openURL(@"x-apple.systempreferences:com.apple.Lock-Screen-Settings.extension");
 }
@@ -1020,11 +1027,12 @@ static double padScaleForLevel(NSInteger lv){
  void (^add)(NSString*,SEL,NSString*,BOOL)=^(NSString*t,SEL a,NSString*k,BOOL on){
   NSMenuItem*j=[m addItemWithTitle:t action:a keyEquivalent:@""];j.target=self;j.representedObject=k;j.state=on;
  };
- [m addItemWithTitle:[NSString stringWithFormat:@"Native 20 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
+ [m addItemWithTitle:[NSString stringWithFormat:@"Native 21 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
  add(panel.visible&&!minimized&&!behind?@"隐藏键盘":@"显示键盘",@selector(toggle:),nil,NO);
  add(minimized?@"从悬浮球展开":@"缩成悬浮球",@selector(toggleBall:),nil,minimized);
  [m addItemWithTitle:[@"右键 · " stringByAppendingString:rightStatus?:@"CGEvent"] action:nil keyEquivalent:@""];
- add(@"登录窗口 · 系统辅助功能键盘设置…",@selector(loginKeyboard:),nil,NO);
+ add(@"查看登录布局（实验）…",@selector(loginPanel:),nil,NO);
+ add(@"锁屏与登录 · 系统键盘设置…",@selector(loginKeyboard:),nil,NO);
  add(@"实验性 HID 多点触控板",@selector(change:),@"nativeMT",!ON(disableMT));
  NSString *mtInfo=@{@"native":@"已绑定系统多点驱动",@"starting":@"协商中",@"denied":@"未创建设备",@"unbound":@"未确认驱动绑定",@"noFeatures":@"未收到特性请求",@"off":@"已关闭"}[mt.status?:@""]?:mt.status;
  [m addItemWithTitle:[NSString stringWithFormat:@"触控板 · %@ · %@",mtInfo,mt.ready?@"原生":@"兼容"] action:nil keyEquivalent:@""];
@@ -1146,8 +1154,8 @@ static double padScaleForLevel(NSInteger lv){
  NSTextField*msg=[NSTextField labelWithString:AXIsProcessTrusted()?@"辅助功能已授权":@"请在系统设置中允许辅助功能，然后退出并重新打开应用。"];msg.frame=NSMakeRect(25,18,575,24);[v addSubview:msg];
  [NSApp activateIgnoringOtherApps:YES];[prefs makeKeyAndOrderFront:nil];
 }
--(void)secure:(NSNotification*)n{sessionLocked=YES;[mt stop];guardingPress=NO;closeRightDevice();[kbView cancelAllTouches];[self watchEditor];[self hide];}
--(void)awake:(NSNotification*)n{sessionLocked=NO;if(!ON(disableMT))[mt start];startRightDevice();if(ON(closeOther))[self syncOther:YES];[self watchEditor];[self checkHardware];}
+-(void)secure:(NSNotification*)n{sessionLocked=YES;probeToken=0;[mt stop];guardingPress=NO;closeRightDevice();[kbView cancelAllTouches];[self watchEditor];[self hide];}
+-(void)awake:(NSNotification*)n{if(!sessionLocked)return;sessionLocked=NO;if(!ON(disableMT))[mt start];startRightDevice();if(ON(closeOther))[self syncOther:YES];[self watchEditor];[self checkHardware];}
 -(void)applicationDidFinishLaunching:(NSNotification*)note{
  [D registerDefaults:@{@"avoid":@YES,@"fn":@YES,@"alpha":@1,@"L":@1,@"P":@1,@"padSpeed":@2,@"glassBlur":@82,@"glassClear":@65}];
  fingers=[NSMutableDictionary new];
@@ -1275,7 +1283,7 @@ static double padScaleForLevel(NSInteger lv){
    }
   }
   [a->kbView handleTouchId:i phase:p point:n];};
- ready=YES;startRightDevice();mt=[PadClient new];if(!ON(disableMT))[mt start];else [mt stop];
+ ready=YES;NSDictionary *session=CFBridgingRelease(CGSessionCopyCurrentDictionary());sessionLocked=[session[@"CGSSessionScreenIsLocked"] boolValue];if(!sessionLocked)startRightDevice();mt=[PadClient new];if(!sessionLocked&&!ON(disableMT))[mt start];else [mt stop];
  item=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];item.button.image=[NSImage imageWithSystemSymbolName:@"keyboard" accessibilityDescription:@"NotAKeyboard"];item.button.target=self;item.button.action=@selector(status:);[item.button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];item.button.toolTip=@"点按显示或收起，右键打开设置";
  [item.button addGestureRecognizer:[[NSPressGestureRecognizer alloc]initWithTarget:self action:@selector(longPress:)]];
  NSMenu*bar=[NSMenu new];NSMenuItem*top=[NSMenuItem new];[bar addItem:top];NSMenu*sub=[NSMenu new];top.submenu=sub;[sub addItemWithTitle:@"关于 NotAKeyboard" action:@selector(about:) keyEquivalent:@""].target=self;[sub addItemWithTitle:@"设置…" action:@selector(settings:) keyEquivalent:@","].target=self;[sub addItemWithTitle:@"退出 NotAKeyboard" action:@selector(quit:) keyEquivalent:@"q"].target=self;NSApp.mainMenu=bar;
@@ -1318,7 +1326,7 @@ static double padScaleForLevel(NSInteger lv){
  }];
  SEL sel=NSSelectorFromString(@"addBackgroundTouchMonitorWithHandler:");
  if([NSEvent respondsToSelector:sel])background=((id(*)(id,SEL,id))objc_msgSend)(NSEvent.class,sel,clicked);
- if(!AXIsProcessTrusted()){[self settings:nil];AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES});}
+ if(!sessionLocked&&!AXIsProcessTrusted()){[self settings:nil];AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES});}
 }
 @end
 int main(int argc,const char**argv){@autoreleasepool{NSApplication *a=NSApplication.sharedApplication;static App *delegate;delegate=[App new];a.delegate=delegate;[a setActivationPolicy:NSApplicationActivationPolicyRegular];[a run];return 0;}}

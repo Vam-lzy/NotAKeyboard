@@ -1,7 +1,7 @@
-name: Native preview
+name: NotAKeyboard build
 on:
   push:
-    branches: [native-appkit]
+    branches: [main]
 permissions:
   contents: read
 jobs:
@@ -22,12 +22,12 @@ jobs:
           mkdir image
           mv "$app" image/
           ln -s /Applications image/Applications
-          hdiutil create -volname NativePreview -srcfolder image -format UDZO NativePreview.dmg
-          hdiutil verify NativePreview.dmg
-          shasum -a 256 NativePreview.dmg > SHA256SUMS
+          hdiutil create -volname NotAKeyboard -srcfolder image -format UDZO NotAKeyboard.dmg
+          hdiutil verify NotAKeyboard.dmg
+          shasum -a 256 NotAKeyboard.dmg > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: NativePreview
+          name: NotAKeyboard
           path: |
-            NativePreview.dmg
+            NotAKeyboard.dmg
             SHA256SUMS

@@ -54,5 +54,6 @@ if [[ -n "${NAK_MT_PROFILE:-}" || -n "${NAK_MT_IDENTITY:-}" ]]; then
 else
   codesign --force --sign - "$app/Contents/MacOS/NAKTrackpad"
 fi
+python3 login_panel.py "$app/Contents/Resources"
 codesign --force --sign - "$app"
 codesign --verify --strict --deep "$app"

@@ -38,9 +38,10 @@
  NSFileHandle *child=[[NSFileHandle alloc]initWithFileDescriptor:pair[1] closeOnDealloc:YES];
  _task=[NSTask new];_task.standardInput=child;
  NSURL *helper=[NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"Contents/Helpers/NAKTrackpad.app"];
- _task.executableURL=[NSBundle bundleWithURL:helper].executableURL;
- if(!_task.executableURL)_task.executableURL=[NSBundle.mainBundle URLForAuxiliaryExecutable:@"NAKTrackpad"];
- BOOL launched=_task.executableURL&&[_task launchAndReturnError:nil];
+ // NSTask rejects a nil URL before a fallback can be selected.
+ NSURL *exe=[NSBundle bundleWithURL:helper].executableURL ?: [NSBundle.mainBundle URLForAuxiliaryExecutable:@"NAKTrackpad"];
+ if(exe)_task.executableURL=exe;
+ BOOL launched=exe&&[_task launchAndReturnError:nil];
  [child closeFile];
  if(!launched){[self end:@"launch"];return;}
  NSTask *task=_task;

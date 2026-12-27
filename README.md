@@ -1,88 +1,43 @@
-# NotAKeyboard (Pure Native Fork)
+# NotAKeyboard
 
-**基于 [@Vam-lzy/NotAKeyboard](https://github.com/Vam-lzy/NotAKeyboard) V0.1 彻底重构为纯原生单进程 AppKit 架构 · Build 12 · macOS arm64**
+**V0.2 · macOS ARM64 · Build 21**
 
-> 本分支在一加平板 2 Pro（[onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos)）上彻底移除了 `WKWebView` 与 `lex.js`，重构为纯原生 AppKit + `NSVisualEffectView` 硬件毛玻璃 + 原生 `librime` 单进程应用。
+为一加平板 2 Pro 的 Erhai macOS 环境设计的触控键盘。支持标准、分离和悬浮布局，26 键与九键拼音，触摸板、快捷键、中文候选及外观设置。
 
-## 本分支核心特性
+[下载 V0.2 DMG](https://github.com/Vam-lzy/NotAKeyboard/releases/download/v0.2/NotAKeyboard-V0.2-arm64.dmg) · [已知问题](KNOWN-ISSUES.md) · [提交问题](https://github.com/Vam-lzy/NotAKeyboard/issues)
 
-- **原生 AppKit 界面** 使用 NativeKeyboardView 和 NSVisualEffectView。帧率、内存和耗电有待实机验证。
-- **原生 Rime + 雾凇拼音九键引擎（含 `melt_eng` 中英混输）**：内嵌 ARM64 `librime 1.19.0` 与 `iDvel/rime-ice`（`t9` + `melt_eng`），支持整句智能联想、九键直接混输常用英文词（如 `622` → `Mac`）、词频自动学习（`rime_ice.userdb`）、长按候选词删除误学词频（`delete_candidate`）、自定义短语（`~/Library/Application Support/NotAKeyboardNative/rime/custom_phrase_t9.txt`），以及懒加载与 58 MB 词库软链接复用。
-- **主流九宫格全套手势**：
-  - 左侧可上下滑动栏（空闲滑出 15 个高频中文标点，拼写态直接滑选全部音节）；
-  - 九键 **上滑秒输数字**、**长按划选数字与大小写字母**（如长按 `3` 选 `3 d e f D E F`）、`⌫` **左滑清空拼音**、空闲态盘活 `重输` 键为高频标点；
-  - **空格键左右滑挪光标**、快打边缘防吞键容错、成对符号（`（）“”《》【】`）自动居中光标。
-- **专业触摸板、编辑面板与颜文字**：原生 120Hz 触摸板与真实左右键拖拽/多连击/5 档灵敏度；图标化工具栏、专业触控编辑面板（方向十字键 + 选字模式 + 行首/行尾/前删）、分类颜文字与 Emoji 面板；深浅色主题跟随 macOS 自动切换；顶栏模式/触摸板下拉菜单 + 设置入口 + 56×56 吸附悬浮球；点击非输入框自动退到窗口下一层、点输入框自动跳回最上层。
+## 布局预览
 
----
+以下为依据布局绘制的示意图，供辨认功能使用。实机外观以安装后的界面为准。
 
-为在一加平板 2 Pro 上运行 macOS 的用户设计的触控键盘。横屏时可以双手分离打字，在中间移动鼠标。竖屏时可以把九键缩成小窗，或只留下触摸板。
+![标准布局](docs/standard-v02.png)
+![分离布局](docs/split-v02.png)
+![悬浮布局](docs/floating-v02.png)
+![九键布局](docs/t9-v02.png)
 
-![白色标准键盘，包含功能行、数字行与 Mac 修饰键](docs/standard.png)
+## 安装
 
-## 安装与更新
+下载并打开 DMG，将 NotAKeyboard.app 拖入 Applications。退出旧版后再打开新版，避免同时运行。建议先备份旧版。
 
-适配目标为 [onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos) 的触屏环境。最低编译目标为 macOS 14，实际触控依赖设备驱动。Intel Mac 和其他触屏设备未经验证。
+在系统设置的「隐私与安全性 → 辅助功能」中授权 NotAKeyboard，退出后重新打开。先在文本编辑中测试输入。保留系统辅助功能键盘作为备用。
 
-1. 请先退出正式版，保留原应用即可。测试版使用独立的应用标识和词库。
-2. 双击打开 DMG，把 **NotAKeyboardNative.app** 拖到窗口中的 **Applications（应用程序）**，复制完成后推出磁盘映像。
-3. 从「应用程序」打开 NotAKeyboard，在「系统设置 → 隐私与安全性 → 辅助功能」中允许访问，再退出并重新打开应用。若旧授权失效，请移除旧条目并添加 `/Applications/NotAKeyboardNative.app`。
-4. 断开实体键盘，打开「文本编辑」，点正文试打。建议确认可以输入后再开启「关闭其他软键盘」。
+本版采用临时签名，未经 Apple 公证。校验值见发布页 SHA256SUMS。无需关闭系统安全防护。
 
-本版采用临时签名，未经 Apple 公证。请先核对发布页提供的 SHA-256。若系统阻止打开，建议审阅源码后本地构建。无需关闭系统安全防护。
+## 功能
 
-## 使用方式
+- 标准、分离和悬浮键盘，支持横竖屏布局
+- 26 键、九键拼音、候选词及中英文切换
+- Command、Option、Control、功能键和符号
+- 触摸板与键盘显示切换、锁定、睡眠和语音听写入口
+- 跟随系统、浅色、深色和毛玻璃外观
+- 锁屏登录布局实验面板，需通过系统辅助功能键盘使用，兼容性仍在验证
 
-| 操作 | 方法 |
-| --- | --- |
-| 显示或收起 | 点按输入框自动弹出。单击程序坞或菜单栏的键盘图标也可切换 |
-| 打开菜单 | 右击或长按菜单栏键盘图标 |
-| 锁定 | 点锁形按钮，离开输入框后仍保留键盘。解锁后恢复自动收起 |
-| 调整标准键盘 | 默认占可用区域的下半屏。拖动靠近屏幕中央一侧的横条，在 30% 至 70% 之间调高或调低。横竖屏分别记忆 |
-| 自动避让 | 在标准或分离布局下，输入位置靠下时键盘可吸附到上方 |
-| 中文九键 | 用数字对应的拼音字母组输入，例如按 64426 后选择「你好」 |
-| 九键转英文 | 点「中/英」，分离或悬浮布局会保留，字母区切到 26 键。看到「英文 · 26 键」提示后可直接输入英文字母。点「EN · 中」返回九键 |
-| 输入源 | 点地球键或中/英切换语言。请先在系统中添加中文和英文输入源 |
-| 快捷键 | 先点 ⌘、⌥、⌃ 或 ⇧ 再点目标键。双击修饰键可保持，再点解除 |
-| 睡眠 | 保存工作后长按月亮键一秒，应用调用 pmset 请求系统睡眠 |
+## 参与开发
 
-切换九键语言前请先选词，切换会清除未提交的拼音。接入磁吸、蓝牙或 USB 键盘后自动弹出会暂停，仍可手动打开。若误判，可在菜单临时忽略实体键盘。
+欢迎 Fork 本仓库，在自己的分支修改并向 main 提交 Pull Request。请说明改动、测试环境及测试结果。涉及输入事件的改动请同时检查普通输入、右键菜单和实体键盘连接状态。
 
-## 触摸板
+源码构建需要 macOS、Xcode 命令行工具和网络。运行 `bash Source/build.sh`。依赖下载与校验见 `Source/fetch_deps.sh`。
 
-![分离键盘与中央触摸板](docs/split.png)
+## 致谢
 
-分离模式的中央区域是触摸板。悬浮模式可以点「触摸板」展开，点「仅触摸板」隐藏键区，再点「显示键盘」恢复。拖动工具栏移动窗口，拖动右下角调整大小。
-
-![悬浮九键与附加触摸板](docs/floating.png)
-
-- 单指移动指针，双指滚动。轻点、双指辅助点按和三指拖移会参考系统偏好，菜单可查看检测到的手指数。
-- 双指轻点可打开右键菜单。原菜单消失时，Build 11 会尝试临时重绘菜单，再通过辅助功能选择原菜单项。字体、图标和子菜单可能显示异常，部分选择会失败。遇到此问题可改用实体触摸板。
-- 当前模拟鼠标和滚动事件，尚未覆盖全部原生触控板手势。自绘菜单、多级菜单、部分网页和编辑器的焦点识别仍需实机验证。
-
-## 权限、隐私与恢复
-
-辅助功能权限用于识别输入区域、发送按键和鼠标事件、操作菜单项。九键词库随包提供，可离线使用。应用在本机保存布局、偏好和诊断状态。关于窗口中的作者链接会在浏览器中打开。
-
-「关闭其他软键盘」仅针对 ErhaiTouchKeyboard 的面板输入源，不卸载原应用，不关闭系统辅助功能键盘。关闭选项或正常退出时尝试恢复原先状态。
-
-回退时退出 Native 测试版，再打开原来的 NotAKeyboard。卸载测试版前请关闭登录启动和「关闭其他软键盘」，并撤销测试版的辅助功能权限。
-
-## 从源码构建
-
-在安装 Xcode Command Line Tools 的 Apple Silicon Mac 上，从仓库根目录运行：
-
-```bash
-bash Source/fetch_deps.sh   # 首次构建自动下载 librime 1.19.0 与 rime-ice 词库到 ThirdParty/
-bash Source/build.sh        # 编译 Rime 九键词库、签名并打包 NotAKeyboardNative.app
-python3 Source/verify.py    # 校验签名与资源完整性
-```
-
-`ThirdParty/` 已列入 `.gitignore`，不会提交大体积二进制到仓库。如需生成本机安装的 Apple Installer 包，运行 `bash package.sh`。
-
-## 作者、致谢与开源许可
-
-- 上游原作者：[@Vam-lzy](https://github.com/Vam-lzy) · [Vam-lzy/NotAKeyboard](https://github.com/Vam-lzy/NotAKeyboard)
-- 硬件适配项目：[yzddmr6/onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos)
-- 九键输入引擎：[rime/librime](https://github.com/rime/librime)（BSD-3-Clause）
-- 九键现代汉语词库：[iDvel/rime-ice](https://github.com/iDvel/rime-ice)（GPL-3.0）
+感谢 [kuashan](https://github.com/kuashan) 对 AppKit 界面、Rime 九键输入、工具栏与长按交互的贡献。相关提交历史已保留，V0.2 在这些工作基础上继续适配和测试。另感谢 Rime、雾凇拼音及其依赖项目，许可见源码及第三方说明。
