@@ -749,8 +749,16 @@ static double padScaleForLevel(NSInteger lv){
  if(lv<0)lv=0;if(lv>4)lv=4;
  return scales[lv];
 }
+-(RimeBridge*)ensureRime{
+ if(!rime){
+  NSString *rimeShared=[[NSBundle.mainBundle resourcePath] stringByAppendingPathComponent:@"rime"];
+  NSString *rimeUser=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/NotAKeyboard/rime"];
+  rime=[[RimeBridge alloc] initWithSharedDir:rimeShared userDir:rimeUser];
+ }
+ return rime;
+}
 -(void)openUserDict:(id)s{
- if(rime)[NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:[rime userPhrasePath]]];
+ [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:[[self ensureRime] userPhrasePath]]];
 }
 -(void)reloadUserDict:(id)s{
  if(!rime)return;
@@ -912,12 +920,13 @@ static CGRect parseRectDict(id d){
   return;
  }
  if([t isEqual:@"rime"]){
-  if(!rime)return;
+  RimeBridge *rb=[self ensureRime];
+  if(!rb)return;
   NSString *op=b[@"op"];
   NSDictionary *res=nil;
-  if([op isEqual:@"pick"])res=[rime selectCandidate:[b[@"idx"] integerValue]];
-  else if([op isEqual:@"syl"])res=[rime lockSyllable:b[@"v"]];
-  else res=[rime processInput:op value:b[@"v"]];
+  if([op isEqual:@"pick"])res=[rb selectCandidate:[b[@"idx"] integerValue]];
+  else if([op isEqual:@"syl"])res=[rb lockSyllable:b[@"v"]];
+  else res=[rb processInput:op value:b[@"v"]];
   NSString *commit=res[@"commit"];
   if([commit isKindOfClass:NSString.class]&&commit.length>0)key(commit,nil,YES);
   [self js:[NSString stringWithFormat:@"rimeState(%@)",json(res)]];
@@ -1106,9 +1115,6 @@ static CGRect parseRectDict(id d){
  fingers=[NSMutableDictionary new];
  nativeRole=[NSMutableDictionary new];
  ioQueue=dispatch_queue_create("com.vamlzy.notakeyboard.io",DISPATCH_QUEUE_SERIAL);
- NSString *rimeShared=[[NSBundle.mainBundle resourcePath] stringByAppendingPathComponent:@"rime"];
- NSString *rimeUser=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/NotAKeyboard/rime"];
- rime=[[RimeBridge alloc] initWithSharedDir:rimeShared userDir:rimeUser];
  codes=@{@"A":@0,@"S":@1,@"D":@2,@"F":@3,@"H":@4,@"G":@5,@"Z":@6,@"X":@7,@"C":@8,@"V":@9,@"B":@11,@"Q":@12,@"W":@13,@"E":@14,@"R":@15,@"Y":@16,@"T":@17,@"1":@18,@"2":@19,@"3":@20,@"4":@21,@"6":@22,@"5":@23,@"=":@24,@"9":@25,@"7":@26,@"-":@27,@"8":@28,@"0":@29,@"]":@30,@"O":@31,@"U":@32,@"[":@33,@"I":@34,@"P":@35,@"↵":@36,@"L":@37,@"J":@38,@"'":@39,@"K":@40,@";":@41,@"\\":@42,@",":@43,@"/":@44,@"N":@45,@"M":@46,@".":@47,@"⇥":@48,@"空格":@49,@"~":@50,@"⌫":@51,@"⌦":@117,@"esc":@53,@"F1":@122,@"F2":@120,@"F3":@99,@"F4":@118,@"F5":@96,@"F6":@97,@"F7":@98,@"F8":@100,@"F9":@101,@"F10":@109,@"F11":@103,@"F12":@111,@"←":@123,@"→":@124,@"↓":@125,@"↑":@126};
  panel=[[Panel alloc]initWithContentRect:NSMakeRect(0,0,920,400) styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
  panel.backgroundColor=NSColor.clearColor;panel.opaque=NO;panel.hidesOnDeactivate=NO;panel.level=NSFloatingWindowLevel+3;panel.alphaValue=[D doubleForKey:@"alpha"];

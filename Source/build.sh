@@ -28,9 +28,9 @@ for f in Resources/*; do
 done
 cp Info.plist "$app/Contents/"
 
-# Bundle prebuilt rime-ice T9 data (compiled prism/table + schema + opencc + dicts for user redeploy)
-cp -R "$rime_data/build" "$rime_data/opencc" "$rime_data/cn_dicts" "$app/Contents/Resources/rime/"
-cp "$rime_data"/*.yaml "$rime_data/custom_phrase.txt" "$app/Contents/Resources/rime/"
+# Bundle prebuilt rime-ice T9 data (compiled prism/table + opencc; omit 44MB cn_dicts sources)
+cp -R "$rime_data/build" "$rime_data/opencc" "$app/Contents/Resources/rime/"
+cp "$rime_data/default.yaml" "$rime_data/default.custom.yaml" "$rime_data/t9.schema.yaml" "$rime_data/t9.custom.yaml" "$rime_data/custom_phrase.txt" "$app/Contents/Resources/rime/"
 
 # Thin arm64 librime into app bundle Frameworks
 lipo -thin arm64 "$rime_lib/librime.1.19.0.dylib" -output "$app/Contents/Frameworks/librime.1.dylib"

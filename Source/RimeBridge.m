@@ -182,18 +182,23 @@ static NSString *digitsOnly(NSString *s) {
             _api->destroy_session(_sid);
             _sid = 0;
         }
-        // Replace any symlinks in user build dir before maintenance writes new artifacts.
-        NSString *dstBuild = [_userDir stringByAppendingPathComponent:@"build"];
-        NSFileManager *fm = NSFileManager.defaultManager;
-        for (NSString *name in [fm contentsOfDirectoryAtPath:dstBuild error:nil]) {
-            NSString *p = [dstBuild stringByAppendingPathComponent:name];
-            NSDictionary *a = [fm attributesOfItemAtPath:p error:nil];
-            if ([a[NSFileType] isEqual:NSFileTypeSymbolicLink]) [fm removeItemAtPath:p error:nil];
-        }
-        _api->start_maintenance(true);
-        _api->join_maintenance_thread();
+        _api->finalize();
+        [self ensureUserConfigs];
+        [self seedPrebuiltArtifactsIfNeeded];
+        RIME_STRUCT(RimeTraits, traits);
+        traits.shared_data_dir = _sharedDir.UTF8String;
+        traits.user_data_dir = _userDir.UTF8String;
+        traits.distribution_name = "NotAKeyboard";
+        traits.distribution_code_name = "NotAKeyboard";
+        traits.distribution_version = "0.2";
+        traits.app_name = "rime.notakeyboard";
+        traits.min_log_level = 3;
+        _api->initialize(&traits);
         _sid = _api->create_session();
-        if (_sid) _api->select_schema(_sid, "t9");
+        if (_sid) {
+            _api->select_schema(_sid, "t9");
+            _ready = YES;
+        }
     }
 }
 
