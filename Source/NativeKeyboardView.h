@@ -3,6 +3,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @protocol NativeKeyboardDelegate <NSObject>
+- (BOOL)kbDictate;
 - (void)kbEmitKey:(NSString *)k mods:(NSArray<NSString *> *)mods isText:(BOOL)isText;
 - (NSDictionary *)kbRimeAction:(NSString *)op value:(nullable NSString *)val index:(NSInteger)idx;
 - (void)kbSwitchMode:(NSInteger)mode;

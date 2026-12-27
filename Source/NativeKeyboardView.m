@@ -43,7 +43,7 @@ static const NSTimeInterval SleepHoldDuration=1.5;
 @property (nonatomic, assign) BOOL swipeCand;
 @property (nonatomic, assign) NSInteger scrollKind; // 0=none, 1=rail, 2=symGrid
 @property (nonatomic, assign) BOOL scrolled;
-@property (nonatomic, assign) BOOL spaceMoved;
+@property (nonatomic, assign) BOOL spaceMoved, dictated;
 @property (nonatomic, assign) CGFloat spaceAnchorX;
 @property (nonatomic, copy, nullable) NSString *flickDigit;
 @property (nonatomic, assign) BOOL swipedClear;
@@ -1828,6 +1828,14 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
                     [s.delegate kbSleep];
                 }
             });
+        } else if ([hit.kid isEqual:@"空格"] && !_rimeActive && !_mods.count) {
+            t.timer=scheduleCommonTimer(.65,NO,^(NSTimer *tm){
+                NativeKeyboardView *s=weak;
+                if(!s||!s.window.visible||s->_touches[key]!=t||s->_touches.count!=1||
+                   t.spaceMoved||s->_rimeActive||s->_mods.count||!CGRectContainsPoint(t.originRect,t.pt))return;
+                t.dictated=YES;
+                if(![s.delegate kbDictate])[s showToast:@"当前应用无法启动听写，请检查系统听写设置" duration:2];
+            });
         } else if ([hit.kid hasPrefix:@"pick"]) {
             NSInteger idx = [[hit.kid substringFromIndex:4] integerValue];
             CGRect origR = hit.rect;
@@ -1904,7 +1912,9 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
             t.pt = pt;
             return;
         }
+        if(t.dictated)return;
         if ([t.kid isEqual:@"空格"] && !_rimeActive) {
+            if(hypot(pt.x-t.startPt.x,pt.y-t.startPt.y)>10||!CGRectContainsPoint(t.originRect,pt))[t.timer invalidate];
             if (!t.spaceMoved && fabs(pt.x - t.startPt.x) > 16 && fabs(pt.x - t.startPt.x) > fabs(pt.y - t.startPt.y)) {
                 t.spaceMoved = YES; t.spaceAnchorX = pt.x;
                 [self setNeedsDisplay:YES];
@@ -1955,7 +1965,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
     [t.loopTimer invalidate];
     if ([t.kid isEqual:@"sleep"]) [self stopSleepAnim];
 
-    if (t.spaceMoved) { [self setNeedsDisplay:YES]; return; }
+    if (t.spaceMoved || t.dictated) { [self setNeedsDisplay:YES]; return; }
     if (t.didLongCand) { [self setNeedsDisplay:YES]; return; }
 
     if (t.flickDigit.length) {
