@@ -1,7 +1,13 @@
 'use strict'
 const root=document.querySelector('#root'), send=(type,data={})=>window.webkit.messageHandlers.native.postMessage({type,...data})
 let cfg={mode:1,fn:true,avoid:true},offset=0,layer='',mods={},lastMod=0,lastKey='',english=false,returnNine=0,choices=[],contacts=new Map()
-const lines=['，。？！、；：“”‘’…（）《》【】—～·￥〈〉','.,?!:;\'"@#$%()[]{}<>_-+=','±×÷≠≈≤≥∞√℃°‰←↑→↓★☆●○✓✗♡♥']
+const lines=[
+ ['，','。','？','！','、','；','：','“”','（）','《》','【】','…','—','～','·','￥','‘’','〈〉'],
+ [...'.,?!:;\'"@#$%()[]{}<>_-+='],
+ [...'±×÷≠≈≤≥∞√℃°‰←↑→↓★☆●○✓✗♡♥']
+]
+const railPuncts=['，','。','？','！','、','：','；','“”','（）','…','～','—','《》','【】','·']
+const pairedSyms=new Set(['（）','“”','‘’','《》','【】','()','[]','{}','<>','""'])
 const kaomojiCats=[
  {id:'全部',items:[]},
  {id:'开心',items:['(｡･ω･｡)','(≧▽≦)','(oﾟvﾟ)ノ','ヾ(≧▽≦*)o','(*^▽^*)','(๑•̀ㅂ•́)و✧','ヽ(✿ﾟ▽ﾟ)ノ','(●\'◡\'●)','٩(◕‿◕｡)۶','(✧ω✧)','(￣▽￣)~*','♪(´▽｀)']},
@@ -45,7 +51,34 @@ const ICONS={
  selectAll:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="3 2"/><rect x="8" y="8" width="8" height="8" rx="1" fill="currentColor" fill-opacity=".22"/></svg>'
 }
 function closeKeyPop(){
- root.querySelectorAll('.keyPop').forEach(x=>x.remove())
+ root.querySelectorAll('.keyPop,.flickBadge,.delPop').forEach(x=>x.remove())
+}
+function showToast(msg,ms=1200){
+ document.querySelectorAll('.langTip').forEach(x=>x.remove())
+ const tip=document.createElement('div');tip.className='langTip';tip.textContent=msg
+ document.body.append(tip);setTimeout(()=>tip.remove(),ms)
+}
+function showFlickBadge(el,digit){
+ root.querySelectorAll('.flickBadge').forEach(x=>x.remove())
+ const kb=root.firstElementChild;if(!kb||!el)return
+ const b=document.createElement('div');b.className='flickBadge';b.textContent=digit
+ kb.append(b)
+ const kbR=kb.getBoundingClientRect(),elR=el.getBoundingClientRect()
+ b.style.left=Math.max(6,Math.min(kbR.width-46,(elR.left+elR.right)/2-kbR.left-20))+'px'
+ b.style.top=Math.max(4,elR.top-kbR.top-46)+'px'
+}
+function openDelPop(el,idx){
+ closeKeyPop()
+ const kb=root.firstElementChild,item=choices[idx];if(!kb||!el||!item)return
+ const pop=document.createElement('div');pop.className='delPop'
+ const label=item.t.length>8?item.t.slice(0,8)+'…':item.t
+ const b1=document.createElement('span');b1.className='delDo';b1.textContent='删除词频「'+label+'」';action(b1,'delCand:'+idx)
+ const b2=document.createElement('span');b2.className='delNo';b2.textContent='取消';action(b2,'closeDelPop')
+ pop.append(b1,b2);kb.append(pop)
+ const kbR=kb.getBoundingClientRect(),elR=el.getBoundingClientRect()
+ const pw=pop.offsetWidth||180,ph=pop.offsetHeight||36
+ pop.style.left=Math.max(6,Math.min(Math.max(6,kbR.width-pw-6),(elR.left+elR.right)/2-kbR.left-pw/2))+'px'
+ pop.style.top=Math.max(4,elR.bottom-kbR.top+4)+'px'
 }
 function openKeyPop(el,items){
  closeKeyPop()
@@ -119,42 +152,39 @@ function rimeState(s){
  candidates()
  renderSidebar()
 }
-function sidebarSlots(){
- const kb=root.firstElementChild;if(!kb)return []
- if(cfg.mode===5){
-  return [...kb.querySelectorAll(':scope > .row')].slice(0,3).map(r=>r.firstElementChild).filter(Boolean)
- }
- if(cfg.mode===3){
-  const wing=kb.querySelector('.body > .wing')
-  return wing?[...wing.querySelectorAll(':scope > .row')].slice(0,4).map(r=>r.firstElementChild).filter(Boolean):[]
- }
- return []
-}
 function renderSidebar(){
- const slots=sidebarSlots();if(!slots.length)return
- const orig=['，','。','？','！']
+ const rail=root.querySelector('.sideRail')
+ const resetBtn=root.querySelector('.resetSlot')
+ if(resetBtn){
+  if(rime.active){
+   resetBtn.textContent='重输';action(resetBtn,'重输');resetBtn.classList.remove('idlePunct');resetBtn.classList.add('util','small')
+  }else{
+   const idleCh=cfg.mode===5?'！':'、'
+   resetBtn.textContent=idleCh;action(resetBtn,'rail:'+idleCh);resetBtn.classList.add('idlePunct');resetBtn.classList.remove('small')
+  }
+ }
+ if(!rail)return
+ rail.replaceChildren()
+ const rows=cfg.mode===3?4:3
+ rail.style.setProperty('--railRows',rows)
  if(!rime.active){
-  slots.forEach((el,i)=>{
-   el.classList.remove('sylKey','sylMore');el.textContent=orig[i]||'';action(el,orig[i]||'')
+  railPuncts.forEach((ch,i)=>{
+   const d=document.createElement('div')
+   d.className='key'+(i===rows-1?' railHint':'')
+   d.textContent=ch;action(d,'rail:'+ch);rail.append(d)
   })
+  rail.scrollTop=0
   return
  }
  const syls=rime.syllables||[]
- const cap=slots.length
- const hasMore=syls.length>cap
- const showCount=hasMore?cap-1:cap
- if(sylStart>=syls.length)sylStart=0
- const page=syls.slice(sylStart,sylStart+showCount)
- slots.forEach((el,i)=>{
-  el.classList.remove('sylMore')
-  if(hasMore&&i===cap-1){
-   el.classList.add('sylKey','sylMore');el.textContent='换组';action(el,'sylMore')
-  }else if(i<page.length){
-   el.classList.add('sylKey');el.textContent=page[i];action(el,'syl:'+page[i])
-  }else{
-   el.classList.add('sylKey');el.textContent='';action(el,'')
-  }
- })
+ const count=Math.max(rows,syls.length)
+ for(let i=0;i<count;i++){
+  const s=syls[i]||''
+  const d=document.createElement('div')
+  d.className='key sylKey'+(syls.length>rows&&i===rows-1?' railHint':'')
+  d.textContent=s;action(d,s?'syl:'+s:'');rail.append(d)
+ }
+ rail.scrollTop=0
 }
 function candidates(){
  const c=root.querySelector('.candidate');if(!c)return
@@ -229,6 +259,7 @@ function candidates(){
 function render(c){
  if(contacts.size){send('padCancel');clear()}
  if(c){if(cfg.mode!==c.mode)clear();cfg=c;if(![2,4].includes(c.mode)||returnNine&&c.mode!==returnNine-1){english=false;returnNine=0}}
+ document.body.classList.toggle('dark',!!cfg.dark)
  openMenu=''
  if(cfg.mini){
   root.innerHTML='<div class="miniBall" data-k="ball"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"/></svg></div>'
@@ -257,9 +288,23 @@ function render(c){
   if(e.classList.contains('mod')) k=({'⌘':'command','⌥':'option','⌃':'control'})[e.querySelector('strong').textContent]
   if(!k&&e.querySelector('svg'))k='地球'
   if(nine&&padLetters.includes(k))k='t'+(padLetters.indexOf(k)+1)
+  if(nine&&k==='重输')e.classList.add('resetSlot')
   action(e,k)
   if(k==='中/英'&&english){e.textContent='EN · 中';e.classList.add('enState')}
  })
+ if(nine&&!layer){
+  const parent=tiny?kb:kb.querySelector('.body > .wing')
+  const count=tiny?3:4
+  const rows=parent?[...parent.querySelectorAll(':scope > .row')].slice(0,count):[]
+  if(rows.length===count){
+   const grid=document.createElement('div');grid.className='nineGrid'
+   const rail=document.createElement('div');rail.className='sideRail'
+   const main=document.createElement('div');main.className='nineMain'
+   parent.insertBefore(grid,rows[0])
+   rows.forEach(r=>{r.firstElementChild?.remove();main.append(r)})
+   grid.append(rail,main)
+  }
+ }
  const lockSvg='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V6a4 4 0 018 0'+(cfg.lock?'v4':'')+'M12 14v3"/></svg>'
  const gearSvg='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h.01a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v.01a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>'
  const sleepSvg='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19 15.5A8.5 8.5 0 119.5 4a7 7 0 009.5 11.5z"/></svg>'
@@ -349,7 +394,7 @@ function render(c){
    if(layer==='最近')list=recentSyms
    else if(layer==='颜文字')list=(kaomojiCats.find(c=>c.id===kaoCat)||kaomojiCats[0]).items
    else if(layer==='表情')list=emojiList
-   else list=[...(lines[['中文符号','英文符号','更多'].indexOf(layer)]||'')]
+   else list=lines[['中文符号','英文符号','更多'].indexOf(layer)]||[]
    if(!list.length){
     const empty=document.createElement('div');empty.className='symEmpty';empty.textContent='点击颜文字、表情或符号后会自动出现在这里';grid.append(empty)
    }else{
@@ -472,6 +517,10 @@ function emit(k,text=false,extra=[]){
  for(const m in mods)if(mods[m]===1)delete mods[m]
  paint()
 }
+function emitSmart(s){
+ emit(s,true)
+ if(pairedSyms.has(s))emit('←',false)
+}
 function pick(idx){
  if(!choices[idx])return
  send('rime',{op:'pick',idx})
@@ -496,10 +545,16 @@ function tap(k){
  let mode=cfg.mode,nine=[3,5].includes(mode)
  const modes={'26 键':mode===3?2:mode===5?4:mode,'9 键':mode>=4?5:3,'标准':1,'分离':nine?3:2,'悬浮':nine?5:4}
  if(k==='closeMenu'){closeBarMenu();return}
+ if(k==='closeDelPop'){closeKeyPop();return}
+ if(k.startsWith('delCand:')){
+  const idx=+k.slice(8);closeKeyPop()
+  send('rime',{op:'delete',idx});showToast('已移除该词频');return
+ }
  if(k==='menu:mode'||k==='menu:pad'){showBarMenu(k.slice(5));return}
  if(k.startsWith('setMode:')){closeBarMenu();return send('mode',{mode:+k.slice(8)})}
  if(k.startsWith('setPad:')){closeBarMenu();return send('padStyle',{style:+k.slice(7)})}
  if(openMenu)closeBarMenu()
+ closeKeyPop()
  if(k==='toggleNine')return send('mode',{mode:nine?(mode===3?2:4):(mode>=4?5:3)})
  if(k==='cycleLayout')return send('mode',{mode:mode===1?(nine?3:2):mode<=3?(nine?5:4):1})
  if(/^pad[012]$/.test(k))return send('padStyle',{style:+k.at(-1)})
@@ -522,7 +577,12 @@ function tap(k){
  }
  if(k==='toggleSelect'){editSelecting=!editSelecting;render();return}
  if(k.startsWith('kaoCat:')){kaoCat=k.slice(7);render();return}
- if(k.startsWith('sym:')){const s=k.slice(4);rememberSym(s);emit(s,true);return}
+ if(k.startsWith('sym:')){const s=k.slice(4);rememberSym(s);emitSmart(s);return}
+ if(k.startsWith('rail:')){
+  const s=k.slice(5);emitSmart(s)
+  const rail=root.querySelector('.sideRail');if(rail)rail.scrollTop=0
+  return
+ }
  if(k==='行首'||k==='行尾'){
   const extra=editSelecting?['command','⇧']:['command']
   return emit(k==='行首'?'←':'→',false,extra)
@@ -539,9 +599,9 @@ function tap(k){
  }
  if(k.startsWith('syl:')){send('rime',{op:'syl',v:k.slice(4)});return}
  if(k==='sylMore'){
-  const step=Math.max(2,(sidebarSlots().length||4)-1)
+  const step=3
   sylStart+=step;if(sylStart>=(rime.syllables||[]).length)sylStart=0
-  candidates();renderSidebar();return
+  candidates();return
  }
  if(k==='重输'){send('rime',{op:'clear'});return}
  if(k==='expand'){
@@ -579,12 +639,20 @@ function touch(id,phase,x,y,time){
   if(contacts.has(id))cancelTouches()
   if(!k)return
   if(k==='drag'&&openMenu)closeBarMenu()
-  const scrollBox=e.closest('.symGrid')
-  p={k,e,x,y,sx:x,sy:y,swipe:!!e.closest('.wordStrip,.wordGrid'),scrollBox,scrolled:false,h:innerHeight,start:time,travel:0};contacts.set(id,p);if(k!=='swipe'&&k!=='pad'&&k!=='height'&&k!=='closeMenu')e.classList.add('pressed')
+  const scrollBox=e.closest('.symGrid,.sideRail')
+  p={k,e,x,y,sx:x,sy:y,swipe:!!e.closest('.wordStrip,.wordGrid'),scrollBox,scrolled:false,spaceMoved:false,spaceAnchor:x,flickDigit:'',swipedClear:false,didLongCand:false,h:innerHeight,start:time,travel:0};contacts.set(id,p);if(k!=='swipe'&&k!=='pad'&&k!=='height'&&k!=='closeMenu')e.classList.add('pressed')
   if(k==='sleep')p.timer=setTimeout(()=>{if(p.travel<10&&contacts.get(id)===p)send('sleep')},1000)
+  if(k.startsWith('pick')){
+   p.timer=setTimeout(()=>{
+    if(contacts.get(id)===p&&p.travel<12){
+     p.didLongCand=true;p.e.classList.remove('pressed')
+     openDelPop(p.e,+k.slice(4))
+    }
+   },460)
+  }
   if(k in t9Long){
    p.timer=setTimeout(()=>{
-    if(contacts.get(id)===p&&p.travel<18){
+    if(contacts.get(id)===p&&p.travel<18&&!p.flickDigit){
      p.pop=openKeyPop(p.e,t9Long[k])
     }
    },290)
@@ -600,6 +668,28 @@ function touch(id,phase,x,y,time){
  if(p.k==='pad')send('pad',{phase,id,x,y})
  if(phase==='move'){
   if(p.pop){updateKeyPop(p.pop,x,y,p.sx);p.x=x;p.y=y;return}
+  if(p.k in t9Long&&!p.pop){
+   const up=p.sy-y
+   if(up>22&&up>Math.abs(x-p.sx)*1.15){
+    if(!p.flickDigit){clearTimeout(p.timer);p.flickDigit=p.k[1];showFlickBadge(p.e,p.flickDigit)}
+   }else if(p.flickDigit&&up<10){
+    p.flickDigit='';root.querySelectorAll('.flickBadge').forEach(b=>b.remove())
+   }
+  }
+  if(p.k==='⌫'&&rime.active&&!p.swipedClear&&(p.sx-x)>32&&(p.sx-x)>Math.abs(y-p.sy)*1.3){
+   clearTimeout(p.timer);clearInterval(p.loop);p.swipedClear=true;p.repeat=true
+   send('rime',{op:'clear'});showToast('已清空拼音',900)
+  }
+  if(p.k==='空格'&&!rime.active){
+   if(!p.spaceMoved&&Math.abs(x-p.sx)>16&&Math.abs(x-p.sx)>Math.abs(y-p.sy)){
+    p.spaceMoved=true;p.spaceAnchor=x;p.e.classList.add('cursorMode');p.e.textContent='◀ 光标 ▶'
+   }
+   if(p.spaceMoved){
+    while(x-p.spaceAnchor>=14){emit('→',false);p.spaceAnchor+=14}
+    while(p.spaceAnchor-x>=14){emit('←',false);p.spaceAnchor-=14}
+    p.x=x;p.y=y;return
+   }
+  }
   if(p.k==='height'){
    send('height',{height:cfg.top?y+(p.h-p.y):innerHeight-y+p.y});return
   }
@@ -613,6 +703,17 @@ function touch(id,phase,x,y,time){
   return
  }
  contacts.delete(id);clearTimeout(p.timer);clearInterval(p.loop);p.e.classList.remove('pressed')
+ if(p.spaceMoved){p.e.textContent='空格';p.e.classList.remove('cursorMode');return}
+ if(p.didLongCand)return
+ if(p.flickDigit){
+  const ch=p.flickDigit;root.querySelectorAll('.flickBadge').forEach(b=>b.remove())
+  if(phase==='up'){
+   if(cfg.sound)send('sound')
+   if(rime.active)send('rime',{op:'return'})
+   emit(ch,true)
+  }
+  return
+ }
  if(p.pop){
   const chosen=phase==='up'&&p.pop.idx>=0?p.pop.items[p.pop.idx]:null
   closeKeyPop()
@@ -623,13 +724,16 @@ function touch(id,phase,x,y,time){
   }
   return
  }
- if(p.scrolled)return
+ if(p.scrolled||p.swipedClear)return
  if(p.k==='padLeft'){send('padBtn',{btn:'left',phase:'up'});return}
  if(p.k==='padRight'){if(phase==='up'&&p.travel<28)send('padBtn',{btn:'right',phase:'click'});return}
  if(phase==='up'&&p.swipe&&Math.abs(x-p.sx)>32&&Math.abs(x-p.sx)>1.5*Math.abs(y-p.sy)){tap(x<p.sx?'next':'prev');return}
  if(phase==='up'){
   e=document.elementFromPoint(x,y)?.closest('[data-k]');k=e?.dataset.k
-  if(!p.repeat&&k===p.k&&!['drag','resize','height','pad','padLeft','padRight','sleep'].includes(k))tap(k)
+  if(!p.repeat&&!['drag','resize','height','pad','padLeft','padRight','sleep'].includes(p.k)){
+   const strict=['hide','lock','settings','ball','clear','menu:mode','menu:pad','closeMenu','closeDelPop'].includes(p.k)||p.k.startsWith('setMode:')||p.k.startsWith('setPad:')||p.k.startsWith('delCand:')
+   if(k===p.k||(!strict&&p.travel<24&&(time-p.start)<340))tap(p.k)
+  }
  }
 }
 window.addEventListener('resize',()=>{if(rime.active&&!layer){offset=0;historyPages=[];candidates();renderSidebar()}reportPadLayout()})

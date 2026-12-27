@@ -7,13 +7,14 @@ rime_inc=../ThirdParty/librime/dist/include
 rime_bin=../ThirdParty/librime/dist/bin
 rime_data=../ThirdParty/rime-data
 
-if [ ! -f "$rime_lib/librime.1.19.0.dylib" ] || [ ! -f "$rime_data/t9.schema.yaml" ]; then
+if [ ! -f "$rime_lib/librime.1.19.0.dylib" ] || [ ! -f "$rime_data/t9.schema.yaml" ] || [ ! -f "$rime_data/melt_eng.schema.yaml" ]; then
   bash ./fetch_deps.sh
 fi
 cp RimeConfig/default.custom.yaml "$rime_data/default.custom.yaml"
 cp RimeConfig/t9.custom.yaml "$rime_data/t9.custom.yaml"
+cp RimeConfig/melt_eng.custom.yaml "$rime_data/melt_eng.custom.yaml"
 
-if [ ! -f "$rime_data/build/t9.prism.bin" ]; then
+if [ ! -f "$rime_data/build/t9.prism.bin" ] || [ ! -f "$rime_data/build/melt_eng.table.bin" ] || [ RimeConfig/t9.custom.yaml -nt "$rime_data/build/t9.schema.yaml" ] || [ RimeConfig/melt_eng.custom.yaml -nt "$rime_data/build/melt_eng.prism.bin" ]; then
   mkdir -p "$rime_data/build"
   DYLD_LIBRARY_PATH="$rime_lib" "$rime_bin/rime_deployer" --build "$rime_data" "$rime_data"
 fi
@@ -28,9 +29,9 @@ for f in Resources/*; do
 done
 cp Info.plist "$app/Contents/"
 
-# Bundle prebuilt rime-ice T9 data (compiled prism/table + opencc; omit 44MB cn_dicts sources)
+# Bundle prebuilt rime-ice T9 + melt_eng data (compiled prism/table + opencc; omit 44MB cn_dicts sources)
 cp -R "$rime_data/build" "$rime_data/opencc" "$app/Contents/Resources/rime/"
-cp "$rime_data/default.yaml" "$rime_data/default.custom.yaml" "$rime_data/t9.schema.yaml" "$rime_data/t9.custom.yaml" "$rime_data/custom_phrase.txt" "$app/Contents/Resources/rime/"
+cp "$rime_data/default.yaml" "$rime_data/default.custom.yaml" "$rime_data/t9.schema.yaml" "$rime_data/t9.custom.yaml" "$rime_data/melt_eng.schema.yaml" "$rime_data/melt_eng.custom.yaml" "$rime_data/custom_phrase.txt" "$app/Contents/Resources/rime/"
 
 # Thin arm64 librime into app bundle Frameworks
 lipo -thin arm64 "$rime_lib/librime.1.19.0.dylib" -output "$app/Contents/Frameworks/librime.1.dylib"

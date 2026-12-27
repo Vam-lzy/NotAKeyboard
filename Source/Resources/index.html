@@ -124,6 +124,81 @@ body{background:transparent;overflow:hidden}
 .kb.tiny .keyPopItem{min-width:26px;height:34px;padding:0 3px;font-size:15px}
 .kb.tiny .keyPopItem.grp{margin-left:3px}
 .kb.tiny .keyPopItem.grp:before{left:-2px}
+.nineGrid{display:flex;gap:var(--gap);min-height:0;flex:3 0 0;margin-top:var(--gap)}
+.kb.nine:not(.tiny) .nineGrid{flex:4 0 0;margin-top:0}
+.nineMain{flex:4 0 0;display:flex;flex-direction:column;gap:var(--gap);min-height:0;min-width:0}
+.kb.nine:not(.tiny) .nineMain{flex:3 0 0}
+.nineMain .row{flex:1;min-height:0;margin-top:0!important}
+.sideRail{flex:1 0 0;display:flex;flex-direction:column;gap:var(--gap);overflow-y:auto;min-height:0;min-width:0;position:relative;border-radius:var(--r)}
+.sideRail::-webkit-scrollbar{display:none}
+.sideRail .key{flex:0 0 calc((100% - var(--gap) * (var(--railRows,3) - 1)) / var(--railRows,3));height:auto;min-height:0;font-size:clamp(15px,2vw,23px)!important}
+.kb.tiny .sideRail .key{font-size:clamp(15px,3.8vw,21px)!important}
+.sideRail .key.railHint:after{content:"";position:absolute;bottom:3px;left:50%;transform:translateX(-50%);width:14px;height:2.5px;border-radius:2px;background:#7c93b488;pointer-events:none}
+.flickBadge{position:absolute;z-index:26;min-width:40px;height:40px;padding:0 10px;border-radius:11px;display:flex;align-items:center;justify-content:center;background:#0b73ea;color:white;font:700 22px -apple-system,sans-serif;box-shadow:0 8px 22px #0b73ea55;pointer-events:none}
+.delPop{position:absolute;z-index:26;display:flex;align-items:center;gap:6px;padding:5px 7px;border-radius:11px;background:#fffffff8;border:1px solid #c2d1e6;box-shadow:0 10px 26px #12284e38}
+.delPop span{padding:5px 10px;border-radius:8px;font:500 13px -apple-system,sans-serif;white-space:nowrap}
+.delPop .delDo{background:#e53935;color:white}
+.delPop .delNo{background:#e8eef7;color:#334864}
+.key.space.cursorMode{background:linear-gradient(140deg,#2a8eff,#0a6ce6)!important;color:white!important;font-weight:600}
+.key.idlePunct{color:#26446b;font-weight:500}
+
+/* Dark Mode */
+body.dark .kb{background:linear-gradient(145deg,#202530f7,#191d26f7 55%,#141820f7);border-color:#ffffff1c;color:#e6eef9}
+body.dark .kb .bar{color:#cfd9e8}
+body.dark .barPill{background:#2a3140;color:#d6e2f2}
+body.dark .barPill.primary{background:#333c4f;color:#6eb4ff;box-shadow:0 1px 3px #00000040}
+body.dark .barPill.activePill,body.dark .barIcon.activePill{background:#1b3b66;color:#78bcff}
+body.dark .barIcon{background:#2a3140;color:#c7d4e6}
+body.dark .barIcon.locked{background:#1878ef;color:white}
+body.dark .barIcon.sleep{background:linear-gradient(#2c3547,#232b3b);color:#8ab8ff}
+body.dark .bar .grip,body.dark .heightGrip:after{background:#7d8ea880}
+body.dark .kb .key{background:linear-gradient(#2e3545,#282e3d);color:#eef4fc;box-shadow:0 2px 0 #10141c,0 3px 5px #00000028,inset 0 0 0 1px #ffffff0e}
+body.dark .kb .key.util{background:linear-gradient(#232836,#1e2330);color:#c2cfe0}
+body.dark .kb .key.ret{background:linear-gradient(140deg,#2a8dff,#0c6de3);color:white;box-shadow:0 2px 0 #0a4aa0}
+body.dark .kb .key sup{color:#8fa1ba}
+body.dark .kb .key.space{color:#9eb0c8}
+body.dark .kb .key.sylKey{background:linear-gradient(#25344c,#1e2b40);color:#7ec0ff}
+body.dark .kb .key.idlePunct{color:#c9d8ec}
+body.dark .kb .key.pressed,body.dark .kb .key.sticky,body.dark .kb .key:active,body.dark .kb .pressed{background:#197ef2;color:white}
+body.dark .kb .enState{background:#1d3b66;color:#7cc0ff}
+body.dark .kb .candidate,body.dark .kb .candidate.typing{color:#e7effb}
+body.dark .pyRow{border-bottom-color:#30394c}
+body.dark .pyPrefix{background:#197ef2;color:white}
+body.dark .pyText{background:#1f3352;color:#7fc0ff}
+body.dark .pyChips span{background:#283040;color:#c5d4e8}
+body.dark .clearBtn{background:#283040;color:#b2c2d9}
+body.dark .kb .chosen,body.dark .kb .moreBtn{background:#1c3d6b;color:#82c3ff}
+body.dark .kb .typing .nav{color:#6eb4ff}
+body.dark .kb .typing .dim{color:#57667d}
+body.dark .moreWords{background:#1b202b;border:1px solid #ffffff16}
+body.dark .filters span,body.dark .wordGrid span{background:#2a3140;color:#edf4fc}
+body.dark .wordGrid small{color:#8fa1ba}
+body.dark .toolBtn{background:#283040;color:#cdd9ea}
+body.dark .toolBtn.langChip{background:#1d3a63;color:#7ec0ff}
+body.dark .barMenu{background:linear-gradient(150deg,#252b38fa,#1c212cfa);border-color:#3b465c;box-shadow:0 12px 32px #00000070}
+body.dark .barMenuItem{color:#e4ecf8}
+body.dark .barMenuItem small{color:#8fa1ba}
+body.dark .barMenuItem.active{background:#1c3b66;color:#7ec0ff}
+body.dark .barMenuItem .chk{color:#6eb4ff}
+body.dark .kb .pad,body.dark .kb .floatpad{background:linear-gradient(150deg,#222836,#1b202b);border-color:#394356;box-shadow:inset 0 0 0 1px #394356;color:#8c9db5}
+body.dark .padClicks{border-top-color:#394356;background:#262d3c}
+body.dark .padClick{color:#cfdbe9}
+body.dark .padClick+.padClick{border-left-color:#394356}
+body.dark .kb .padBtn{background:#2f384a;color:#84c2ff}
+body.dark .kb .resize{color:#8fa2bc;background:linear-gradient(135deg,transparent 48%,#313b4ecc 48%)}
+body.dark .miniBall{background:linear-gradient(145deg,#2a3242eb,#1d2330eb);border-color:#495670;color:#74b9ff;box-shadow:0 4px 16px #00000070}
+body.dark .editDeck .key small{color:#9eb0c8}
+body.dark .editDeck .key.selToggle{background:linear-gradient(#243754,#1d2e47);color:#7ec0ff}
+body.dark .symCat{background:#2a3140;color:#c7d4e6}
+body.dark .symCat.on{background:#197ef2;color:white}
+body.dark .symItem{background:linear-gradient(#2e3545,#282e3d);color:#edf4fc;box-shadow:0 1.5px 0 #10141c,inset 0 0 0 1px #ffffff0e}
+body.dark .symTabs .key.tabOn{background:#1c3b66;color:#7ec0ff}
+body.dark .keyPop{background:linear-gradient(155deg,#272e3dfa,#1e2430fa);border-color:#414e66;box-shadow:0 10px 28px #00000075}
+body.dark .keyPopItem{color:#edf4fc}
+body.dark .keyPopItem.grp:before{background:#435068}
+body.dark .delPop{background:#252c3afa;border-color:#414e66}
+body.dark .delPop .delNo{background:#343d4f;color:#d6e2f2}
+body.dark .langTip{background:#0f1724ee;color:#eef5ff;border:1px solid #ffffff1c}
 .pyRow{display:flex;align-items:center;gap:5px;min-height:24px;border-bottom:1px solid #d3deee;padding-bottom:2px}
 .pyPrefix{font-size:clamp(14px,1.6vw,18px);font-weight:700;color:white;background:#0b73ea;padding:1px 7px;border-radius:6px;white-space:nowrap;flex:none}
 .pyText{font-size:clamp(13px,1.55vw,18px);font-weight:600;color:#0865d6;padding:1px 6px;border-radius:6px;background:#e5f0ff;white-space:nowrap;flex:none}

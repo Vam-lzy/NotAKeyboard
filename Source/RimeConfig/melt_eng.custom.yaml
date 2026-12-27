@@ -1,0 +1,3 @@
+patch:
+  speller/algebra/+:
+    - xlit/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ/2223334445556667777888999922233344455566677778889999/

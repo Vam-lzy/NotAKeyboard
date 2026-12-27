@@ -12,8 +12,11 @@ patch:
     - punct_translator
     - script_translator
     - table_translator@custom_phrase
+    - table_translator@melt_eng
   engine/filters:
     - simplifier@emoji
     - uniquifier
   translator/spelling_hints: 100
   translator/always_show_comments: true
+  melt_eng/enable_completion: false
+  melt_eng/initial_quality: 1.05

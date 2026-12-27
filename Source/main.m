@@ -217,11 +217,27 @@ static BOOL hardware(void){
  NSString *state=[NSString stringWithFormat:@"B11 ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
  if(![[D stringForKey:@"health"] isEqual:state])[D setObject:state forKey:@"health"];
 }
+-(BOOL)isDarkAppearance{
+ NSInteger th=[D integerForKey:@"theme"];
+ if(th==1)return NO;
+ if(th==2)return YES;
+ NSString *style=[D stringForKey:@"AppleInterfaceStyle"];
+ return [style isKindOfClass:NSString.class]&&[style isEqual:@"Dark"];
+}
+-(void)setThemeMode:(id)sender{
+ NSInteger th=0;
+ if([sender isKindOfClass:NSMenuItem.class])th=((NSMenuItem*)sender).tag;
+ else if([sender isKindOfClass:NSSegmentedControl.class])th=((NSSegmentedControl*)sender).selectedSegment;
+ if(th<0||th>2)th=0;
+ [D setInteger:th forKey:@"theme"];
+ [self refresh];
+ if(prefs.visible&&![sender isKindOfClass:NSSegmentedControl.class])[self settings:nil];
+}
 -(void)refresh{
  item.button.contentTintColor=(panel.visible&&!behind)?NSColor.systemBlueColor:nil;
  [self updateHealth];
  if(!ready)return;
- NSDictionary *cfg=@{@"mode":@(mode),@"top":@(atTop),@"padStyle":@(mode<4?0:ON(padOnly)?2:ON(floatPad)?1:0),@"lock":@(locked),@"fn":@(ON(fn)),@"avoid":@(ON(avoid)),@"sound":@(ON(sound)),@"mini":@(minimized)};
+ NSDictionary *cfg=@{@"mode":@(mode),@"top":@(atTop),@"padStyle":@(mode<4?0:ON(padOnly)?2:ON(floatPad)?1:0),@"lock":@(locked),@"fn":@(ON(fn)),@"avoid":@(ON(avoid)),@"sound":@(ON(sound)),@"mini":@(minimized),@"dark":@([self isDarkAppearance])};
  NSString *cfgJson=json(cfg);
  if([cfgJson isEqual:lastCfgJson])return;
  lastCfgJson=cfgJson;
@@ -574,6 +590,23 @@ static BOOL anchorBelongsTo(CGPoint point,id window){
  BOOL ok=[window isEqual:attr(node,@"AXWindow")]||[window isEqual:(__bridge id)node];
  CFRelease(node);return ok;
 }
+static BOOL anchorBelongsToPid(CGPoint point,pid_t pid){
+ AXUIElementRef sys=AXUIElementCreateSystemWide(),node=NULL;
+ AXUIElementSetMessagingTimeout(sys,.1);
+ AXUIElementCopyElementAtPosition(sys,point.x,point.y,&node);CFRelease(sys);
+ if(!node)return NO;
+ pid_t owner=0;
+ BOOL ok=(AXUIElementGetPid(node,&owner)==kAXErrorSuccess&&owner==pid);
+ CFRelease(node);return ok;
+}
+-(BOOL)sameMenuTarget{
+ id curWin=activeWindow(menuPID);
+ if(menuWindow){
+  return [menuWindow isEqual:curWin]&&CGRectContainsPoint(menuFrame,anchor)&&anchorBelongsTo(anchor,menuWindow);
+ }
+ // Desktop / windowless Finder: activeWindow is nil for both before and after.
+ return curWin==nil&&anchorBelongsToPid(anchor,menuPID);
+}
 -(BOOL)sameContext{
  return contextPending&&!sessionLocked&&panel.visible&&menuPID==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier&&NSProcessInfo.processInfo.systemUptime-contextTime<15;
 }
@@ -618,35 +651,40 @@ static BOOL rectOf(id node,CGRect *out){
   if(hot)hoverTitle=row[@"name"];
  }
 }
+-(void)showMirrorIfNeeded{
+ if(mirror||!entries.count||resuming||![self sameContext]||menuAt(sample,menuPID,NO))return;
+ if(![self sameMenuTarget]){contextPending=NO;[self dropMirror];return;}
+ CGRect f=box;f.origin.y=NSMaxY(NSScreen.screens.firstObject.frame)-CGRectGetMaxY(box);
+ mirror=[[Panel alloc]initWithContentRect:f styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+ mirror.releasedWhenClosed=NO;mirror.ignoresMouseEvents=YES;mirror.hidesOnDeactivate=NO;
+ mirror.opaque=NO;mirror.backgroundColor=NSColor.clearColor;mirror.hasShadow=YES;mirror.level=panel.level+1;
+ mirror.appearance=[NSAppearance appearanceNamed:[self isDarkAppearance]?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
+ mirror.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;
+ mirror.contentView.wantsLayer=YES;mirror.contentView.layer.cornerRadius=10;
+ mirror.contentView.layer.backgroundColor=([self isDarkAppearance]?[NSColor colorWithWhite:0.15 alpha:0.96]:[NSColor colorWithWhite:0.98 alpha:0.97]).CGColor;
+ mirror.contentView.layer.borderWidth=1;
+ mirror.contentView.layer.borderColor=([self isDarkAppearance]?[NSColor colorWithWhite:1 alpha:0.14]:[NSColor colorWithWhite:0 alpha:0.12]).CGColor;
+ NSInteger j=0;
+ for(NSDictionary *row in entries){
+  NSRect r=[row[@"rect"] rectValue];
+  NSTextField *label=[NSTextField labelWithString:[@"   " stringByAppendingString:row[@"name"]]];
+  label.tag=j++;label.drawsBackground=YES;label.lineBreakMode=NSLineBreakByTruncatingTail;
+  label.frame=NSMakeRect(4,CGRectGetMaxY(box)-NSMaxY(r),box.size.width-8,r.size.height);
+  [mirror.contentView addSubview:label];
+ }
+ [self paintMirror];[mirror orderFrontRegardless];lastGesture=@"触摸板菜单已接管";
+}
 -(void)watchMenu:(NSUInteger)token{
  if(token!=sessionToken)return;
  if(![self sameContext]){contextPending=NO;[self dropMirror];return;}
- if(!mirror&&entries.count&&!resuming&&!menuAt(sample,menuPID,NO)){
-  if(![menuWindow isEqual:activeWindow(menuPID)]){contextPending=NO;[self dropMirror];return;}
-  CGRect f=box;f.origin.y=NSMaxY(NSScreen.screens.firstObject.frame)-CGRectGetMaxY(box);
-  mirror=[[Panel alloc]initWithContentRect:f styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
-  mirror.releasedWhenClosed=NO;mirror.ignoresMouseEvents=YES;mirror.hidesOnDeactivate=NO;
-  mirror.opaque=NO;mirror.backgroundColor=NSColor.clearColor;mirror.hasShadow=YES;mirror.level=panel.level+1;
-  mirror.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;
-  mirror.contentView.wantsLayer=YES;mirror.contentView.layer.cornerRadius=10;
-  mirror.contentView.layer.backgroundColor=NSColor.windowBackgroundColor.CGColor;
-  NSInteger j=0;
-  for(NSDictionary *row in entries){
-   NSRect r=[row[@"rect"] rectValue];
-   NSTextField *label=[NSTextField labelWithString:[@"   " stringByAppendingString:row[@"name"]]];
-   label.tag=j++;label.drawsBackground=YES;label.lineBreakMode=NSLineBreakByTruncatingTail;
-   label.frame=NSMakeRect(4,CGRectGetMaxY(box)-NSMaxY(r),box.size.width-8,r.size.height);
-   [mirror.contentView addSubview:label];
-  }
-  [self paintMirror];[mirror orderFrontRegardless];lastGesture=@"触摸板菜单已接管";
- }
+ [self showMirrorIfNeeded];
  AFTER(.12,[self watchMenu:token]);
 }
 -(void)confirmMirror{
  [self paintMirror];
  if(!hoverTitle.length){contextPending=NO;[self dropMirror];return;}
  [mirror orderOut:nil];
- if(![menuWindow isEqual:activeWindow(menuPID)]||!CGRectContainsPoint(menuFrame,anchor)||!anchorBelongsTo(anchor,menuWindow)){
+ if(![self sameMenuTarget]){
   contextPending=NO;[self dropMirror];lastGesture=@"窗口已变化，取消";return;
  }
  resuming=YES;reopened=YES;
@@ -657,8 +695,10 @@ static BOOL rectOf(id node,CGRect *out){
 }
 -(void)captureMenu:(NSUInteger)serial{
  if(serial!=menuSerial||![self sameContext])return;
- for(int j=0;j<4;j++){
-  CGPoint q=CGPointMake(anchor.x+(j%2?-16:16),anchor.y+(j>=2?-14:14));
+ static const double ox[]={16,-16,16,-16,32,-32,32,-32,0};
+ static const double oy[]={14,14,-14,-14,28,28,-28,-28,0};
+ for(int j=0;j<9;j++){
+  CGPoint q=CGPointMake(anchor.x+ox[j],anchor.y+oy[j]);
   id node=menuAt(q,menuPID,NO);if(node){sample=q;menuSeen=YES;[self cacheMenu:node];lastGesture=entries.count?@"已缓存菜单":@"未读取到菜单列表";return;}
  }
  lastGesture=@"菜单未提供辅助功能信息";
@@ -682,7 +722,7 @@ static BOOL rectOf(id node,CGRect *out){
 -(void)resumeMenu:(NSUInteger)serial{
  if(serial!=menuSerial||![self sameContext]||peak>1)return;
  if(menuSeen&&!menuAt(sample,menuPID,NO)){
-  if(!menuWindow||![menuWindow isEqual:activeWindow(menuPID)]||!CGRectContainsPoint(menuFrame,anchor)||!anchorBelongsTo(anchor,menuWindow)){
+  if(![self sameMenuTarget]){
    contextPending=NO;lastGesture=@"原窗口已变化";return;
   }
   // Only replay once per new contact and only at the original anchor.
@@ -827,7 +867,9 @@ static double padScaleForLevel(NSInteger lv){
  if([phase isEqual:@"down"]){
   if(!fingers.count){recent=padTime;travel=0;peak=0;}
   fingers[i]=[NSValue valueWithPoint:now];peak=MAX(peak,fingers.count);maxTouches=MAX(maxTouches,peak);
-  if(contextPending&&peak==1&&!entries.count){
+  if(contextPending&&peak==1&&entries.count&&!mirror){
+   AFTER(.025,[self showMirrorIfNeeded]);
+  }else if(contextPending&&peak==1&&!entries.count){
    resuming=YES;chooseLater=NO;reopened=NO;
    NSUInteger serial=++menuSerial;
    AFTER(.055,[self resumeMenu:serial]);
@@ -891,7 +933,7 @@ static double padScaleForLevel(NSInteger lv){
   CGPoint next=clampCursor(CGPointMake(pos.x+dx,pos.y+dy));
   double adx=next.x-pos.x,ady=next.y-pos.y;
   if(isDrag)dragPos=next;
-  if(contextPending){contextPos=next;contextTime=padTime;if(mirror){[self paintMirror];return;}if(resuming)return;}
+  if(contextPending){contextPos=next;contextTime=padTime;if(mirror){pointerDelta(kCGEventMouseMoved,next,1,adx,ady);[self paintMirror];return;}if(resuming)return;}
   if(leftBtnDown&&peak==1)lastGesture=@"左键拖动";
   pointerDelta(isDrag?kCGEventLeftMouseDragged:kCGEventMouseMoved,next,leftBtnDown?MAX(1,clickCount):1,adx,ady);
  }
@@ -925,6 +967,7 @@ static CGRect parseRectDict(id d){
   NSString *op=b[@"op"];
   NSDictionary *res=nil;
   if([op isEqual:@"pick"])res=[rb selectCandidate:[b[@"idx"] integerValue]];
+  else if([op isEqual:@"delete"])res=[rb deleteCandidate:[b[@"idx"] integerValue]];
   else if([op isEqual:@"syl"])res=[rb lockSyllable:b[@"v"]];
   else res=[rb processInput:op value:b[@"v"]];
   NSString *commit=res[@"commit"];
@@ -1043,6 +1086,15 @@ static CGRect parseRectDict(id d){
   si.target=self;si.tag=k;si.state=(k==curSpd);
  }
  spdRoot.submenu=spdMenu;
+ NSMenuItem *thRoot=[m addItemWithTitle:@"键盘外观" action:nil keyEquivalent:@""];
+ NSMenu *thMenu=[[NSMenu alloc]initWithTitle:@"键盘外观"];
+ NSInteger curTh=[D integerForKey:@"theme"];
+ NSArray *thLabels=@[@"跟随系统",@"浅色",@"深色"];
+ for(NSInteger k=0;k<3;k++){
+  NSMenuItem *ti=[thMenu addItemWithTitle:thLabels[k] action:@selector(setThemeMode:) keyEquivalent:@""];
+  ti.target=self;ti.tag=k;ti.state=(k==curTh);
+ }
+ thRoot.submenu=thMenu;
  add(@"自动避让输入框",@selector(change:),@"avoid",ON(avoid));
  add(@"显示功能键行（26 键）",@selector(change:),@"fn",ON(fn));
  add(@"关闭其他软键盘",@selector(change:),@"closeOther",ON(closeOther));
@@ -1081,14 +1133,17 @@ static CGRect parseRectDict(id d){
 -(void)track:(id)s{openURL(@"x-apple.systempreferences:com.apple.preference.trackpad");}
 -(void)opacity:(NSSlider*)s{panel.alphaValue=s.doubleValue;[D setDouble:s.doubleValue forKey:@"alpha"];}
 -(void)settings:(id)s{
- if(!prefs)prefs=[self window:@"NotAKeyboard 设置" width:620 height:636];
+ if(!prefs)prefs=[self window:@"NotAKeyboard 设置" width:620 height:676];
  NSView*v=prefs.contentView;for(NSView*x in v.subviews.copy)[x removeFromSuperview];
  NSArray *items=@[@[@"login",@"登录后启动"],@[@"avoid",@"自动避让输入框"],@[@"fn",@"显示 F1 – F12 功能键行（26 键）"],@[@"sound",@"按键音"],@[@"closeOther",@"关闭其他软键盘"]];
- int y=540;
+ int y=580;
  for(NSArray*a in items){
   NSSwitch*w=[[NSSwitch alloc]initWithFrame:NSMakeRect(540,y,52,30)];w.identifier=a[0];w.state=[a[0] isEqual:@"login"]?SMAppService.mainAppService.status==SMAppServiceStatusEnabled:[D boolForKey:a[0]];w.target=self;w.action=@selector(change:);[v addSubview:w];
   NSTextField*l=[NSTextField labelWithString:a[1]];l.font=[NSFont systemFontOfSize:16];l.frame=NSMakeRect(25,y+3,500,24);[v addSubview:l];y-=44;
  }
+ NSTextField *thLbl=[NSTextField labelWithString:@"键盘外观"];thLbl.font=[NSFont systemFontOfSize:16];thLbl.frame=NSMakeRect(25,y+2,130,24);[v addSubview:thLbl];
+ NSSegmentedControl *thSeg=[NSSegmentedControl segmentedControlWithLabels:@[@"跟随系统",@"浅色",@"深色"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(setThemeMode:)];
+ thSeg.frame=NSMakeRect(170,y,422,28);thSeg.selectedSegment=MAX(0,MIN(2,[D integerForKey:@"theme"]));[v addSubview:thSeg];y-=44;
  NSTextField *spdLbl=[NSTextField labelWithString:@"触摸板灵敏度"];spdLbl.font=[NSFont systemFontOfSize:16];spdLbl.frame=NSMakeRect(25,y+2,130,24);[v addSubview:spdLbl];
  NSSegmentedControl *seg=[NSSegmentedControl segmentedControlWithLabels:@[@"极慢",@"较慢",@"标准",@"较快",@"极快"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(setPadSpeed:)];
  seg.frame=NSMakeRect(170,y,422,28);seg.selectedSegment=MAX(0,MIN(4,[D integerForKey:@"padSpeed"]));[v addSubview:seg];y-=44;
@@ -1260,6 +1315,7 @@ static CGRect parseRectDict(id d){
  [self syncOther:ON(closeOther)];
  [self setupHardwareWatch];
  [NSDistributedNotificationCenter.defaultCenter addObserverForName:(__bridge NSString*)kTISNotifySelectedKeyboardInputSourceChanged object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if(ON(closeOther))[weak syncOther:YES];}];
+ [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"AppleInterfaceThemeChangedNotification" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){[weak refresh];}];
  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(screen:) name:NSApplicationDidChangeScreenParametersNotification object:nil];
  [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(secure:) name:@"com.apple.screenIsLocked" object:nil];
  [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(awake:) name:@"com.apple.screenIsUnlocked" object:nil];

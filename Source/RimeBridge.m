@@ -144,28 +144,30 @@ static NSString *digitsOnly(NSString *s) {
     if (![fm fileExistsAtPath:srcBuild]) return;
     [fm createDirectoryAtPath:dstBuild withIntermediateDirectories:YES attributes:nil error:nil];
 
-    NSString *marker = [dstBuild stringByAppendingPathComponent:@"t9.prism.bin"];
+    NSString *marker = [dstBuild stringByAppendingPathComponent:@"melt_eng.table.bin"];
     NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:srcBuild error:nil];
     if (![fm fileExistsAtPath:marker]) {
         for (NSString *name in files) {
             NSString *src = [srcBuild stringByAppendingPathComponent:name];
             NSString *dst = [dstBuild stringByAppendingPathComponent:name];
             [fm removeItemAtPath:dst error:nil];
-            if ([name isEqual:@"rime_ice.table.bin"]) {
+            if ([name isEqual:@"rime_ice.table.bin"] || [name isEqual:@"melt_eng.table.bin"]) {
                 [fm createSymbolicLinkAtPath:dst withDestinationPath:src error:nil];
             } else {
                 [fm copyItemAtPath:src toPath:dst error:nil];
             }
         }
     } else {
-        // Reclaim 58MB duplicate table.bin if previously copied and unchanged in size.
-        NSString *srcTbl = [srcBuild stringByAppendingPathComponent:@"rime_ice.table.bin"];
-        NSString *dstTbl = [dstBuild stringByAppendingPathComponent:@"rime_ice.table.bin"];
-        NSDictionary *da = [fm attributesOfItemAtPath:dstTbl error:nil];
-        NSDictionary *sa = [fm attributesOfItemAtPath:srcTbl error:nil];
-        if (da && sa && ![da[NSFileType] isEqual:NSFileTypeSymbolicLink] && [da[NSFileSize] isEqual:sa[NSFileSize]]) {
-            [fm removeItemAtPath:dstTbl error:nil];
-            [fm createSymbolicLinkAtPath:dstTbl withDestinationPath:srcTbl error:nil];
+        // Reclaim duplicate table.bin if previously copied and unchanged in size.
+        for (NSString *tblName in @[@"rime_ice.table.bin", @"melt_eng.table.bin"]) {
+            NSString *srcTbl = [srcBuild stringByAppendingPathComponent:tblName];
+            NSString *dstTbl = [dstBuild stringByAppendingPathComponent:tblName];
+            NSDictionary *da = [fm attributesOfItemAtPath:dstTbl error:nil];
+            NSDictionary *sa = [fm attributesOfItemAtPath:srcTbl error:nil];
+            if (da && sa && ![da[NSFileType] isEqual:NSFileTypeSymbolicLink] && [da[NSFileSize] isEqual:sa[NSFileSize]]) {
+                [fm removeItemAtPath:dstTbl error:nil];
+                [fm createSymbolicLinkAtPath:dstTbl withDestinationPath:srcTbl error:nil];
+            }
         }
     }
 }
@@ -467,6 +469,14 @@ static NSString *digitsOnly(NSString *s) {
         if (!_ready || !_sid || index < 0) return [self snapshotWithCommit:nil];
         _api->select_candidate(_sid, (size_t)index);
         return [self snapshotWithCommit:[self consumeCommit]];
+    }
+}
+
+- (NSDictionary *)deleteCandidate:(NSInteger)index {
+    @synchronized(self) {
+        if (!_ready || !_sid || index < 0) return [self snapshotWithCommit:nil];
+        _api->delete_candidate(_sid, (size_t)index);
+        return [self snapshotWithCommit:nil];
     }
 }
 

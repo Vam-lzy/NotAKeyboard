@@ -9,6 +9,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithSharedDir:(NSString *)sharedDir userDir:(NSString *)userDir;
 - (NSDictionary *)processInput:(NSString *)action value:(nullable NSString *)value;
 - (NSDictionary *)selectCandidate:(NSInteger)index;
+- (NSDictionary *)deleteCandidate:(NSInteger)index;
 - (NSDictionary *)lockSyllable:(NSString *)syllable;
 - (NSDictionary *)resetState;
 - (NSString *)userPhrasePath;
