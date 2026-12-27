@@ -4,7 +4,7 @@ from hashlib import sha256
 import plistlib
 import subprocess
 
-root=Path(__file__).resolve().parent.parent/'NotAKeyboard.app'
+root=Path(__file__).resolve().parent.parent/'NotAKeyboardNative.app'
 p=root/'Contents'
 r=(p/'_CodeSignature/CodeResources').read_bytes()
 f=plistlib.loads(r)['files2']

@@ -26,6 +26,7 @@ for f in Resources/AppIcon.icns Resources/ThirdParty.txt; do
   if [ -f "$f" ]; then cp "$f" "$app/Contents/Resources/"; fi
 done
 cp Info.plist "$app/Contents/"
+cp ../ThirdParty/rime-ice/LICENSE "$app/Contents/Resources/RimeIce-LICENSE"
 
 # Bundle prebuilt rime-ice T9 + melt_eng data (compiled prism/table + opencc; omit 44MB cn_dicts sources)
 cp -R "$rime_data/build" "$rime_data/opencc" "$app/Contents/Resources/rime/"
