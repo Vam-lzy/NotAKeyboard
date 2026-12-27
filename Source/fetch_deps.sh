@@ -14,8 +14,9 @@ if [ ! -f "$rime_dir/dist/lib/librime.${rime_ver}.dylib" ]; then
   echo "==> Downloading librime ${rime_ver} (macOS universal)..."
   mkdir -p "$rime_dir"
   tmp_tar="$tp/librime-${rime_ver}.tar.bz2"
-  url="https://github.com/rime/librime/releases/download/${rime_ver}/rime-${rime_ver}-osx-universal.tar.bz2"
+  url="https://github.com/rime/librime/releases/download/${rime_ver}/rime-${rime_ver}-macOS-universal.tar.bz2"
   curl -fL "$url" -o "$tmp_tar"
+  echo "cf6ab85ebf5b4ac63db1ca227520e4d7c3a149601691f42d8cfa2872da956154  $tmp_tar" | shasum -a 256 -c -
   tar -xjf "$tmp_tar" -C "$rime_dir"
   rm -f "$tmp_tar"
 fi
@@ -23,7 +24,9 @@ fi
 if [ ! -d "$ice_dir/.git" ]; then
   echo "==> Cloning iDvel/rime-ice (shallow)..."
   rm -rf "$ice_dir"
-  git clone --depth=1 https://github.com/iDvel/rime-ice.git "$ice_dir"
+  git init -q "$ice_dir"
+  git -C "$ice_dir" fetch --depth=1 https://github.com/iDvel/rime-ice.git 1b6b7d8f02889df9a7fb17e6597bcb4b3835c8f9
+  git -C "$ice_dir" checkout --detach FETCH_HEAD
 fi
 
 echo "==> Assembling ThirdParty/rime-data..."

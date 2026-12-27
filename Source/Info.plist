@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>NotAKeyboard</string>
+	<string>NotAKeyboard Native</string>
 	<key>CFBundleExecutable</key>
 	<string>NotAKeyboard</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon.icns</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.vamlzy.NotAKeyboard</string>
+	<string>com.vamlzy.NotAKeyboard.Native</string>
 	<key>CFBundleName</key>
 	<string>NotAKeyboard</string>
 	<key>CFBundlePackageType</key>
@@ -17,7 +17,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>0.1</string>
 	<key>CFBundleVersion</key>
-	<string>11</string>
+	<string>12</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>NSHighResolutionCapable</key>

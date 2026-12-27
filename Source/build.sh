@@ -1,7 +1,7 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
-app=../NotAKeyboard.app
+app=../NotAKeyboardNative.app
 rime_lib=../ThirdParty/librime/dist/lib
 rime_inc=../ThirdParty/librime/dist/include
 rime_bin=../ThirdParty/librime/dist/bin

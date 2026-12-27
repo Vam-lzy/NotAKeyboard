@@ -1,0 +1,33 @@
+name: Native preview
+on:
+  push:
+    branches: [native-appkit]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -eu
+          bash Source/build.sh
+          app=NotAKeyboardNative.app
+          codesign --verify --strict --deep "$app"
+          for file in t9.prism.bin rime_ice.table.bin melt_eng.table.bin; do test -s "$app/Contents/Resources/rime/build/$file"; done
+          otool -L "$app/Contents/Frameworks/librime.1.dylib"
+          mkdir image
+          mv "$app" image/
+          ln -s /Applications image/Applications
+          hdiutil create -volname NativePreview -srcfolder image -format UDZO NativePreview.dmg
+          hdiutil verify NativePreview.dmg
+          shasum -a 256 NativePreview.dmg > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NativePreview
+          path: |
+            NativePreview.dmg
+            SHA256SUMS

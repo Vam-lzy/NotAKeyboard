@@ -768,7 +768,7 @@ static double padScaleForLevel(NSInteger lv){
 -(RimeBridge*)ensureRime{
  if(!rime){
   NSString *rimeShared=[[NSBundle.mainBundle resourcePath] stringByAppendingPathComponent:@"rime"];
-  NSString *rimeUser=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/NotAKeyboard/rime"];
+  NSString *rimeUser=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/NotAKeyboardNative/rime"];
   rime=[[RimeBridge alloc] initWithSharedDir:rimeShared userDir:rimeUser];
  }
  return rime;
@@ -1015,7 +1015,7 @@ static double padScaleForLevel(NSInteger lv){
  void (^add)(NSString*,SEL,NSString*,BOOL)=^(NSString*t,SEL a,NSString*k,BOOL on){
   NSMenuItem*j=[m addItemWithTitle:t action:a keyEquivalent:@""];j.target=self;j.representedObject=k;j.state=on;
  };
- [m addItemWithTitle:[NSString stringWithFormat:@"Build 11 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
+ [m addItemWithTitle:[NSString stringWithFormat:@"Native 12 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
  add(panel.visible&&!minimized&&!behind?@"隐藏键盘":@"显示键盘",@selector(toggle:),nil,NO);
  add(minimized?@"从悬浮球展开":@"缩成悬浮球",@selector(toggleBall:),nil,minimized);
  add(@"锁定键盘",@selector(pin:),nil,locked);
@@ -1105,7 +1105,7 @@ static double padScaleForLevel(NSInteger lv){
  seg.frame=NSMakeRect(170,y,422,28);seg.selectedSegment=MAX(0,MIN(4,[D integerForKey:@"padSpeed"]));[v addSubview:seg];y-=44;
  NSTextField *opLbl=[NSTextField labelWithString:@"键盘不透明度"];opLbl.font=[NSFont systemFontOfSize:16];opLbl.frame=NSMakeRect(25,y+2,130,24);[v addSubview:opLbl];
  NSSlider*sl=[NSSlider sliderWithValue:panel.alphaValue minValue:.55 maxValue:1 target:self action:@selector(opacity:)];sl.frame=NSMakeRect(170,y+1,422,26);[v addSubview:sl];y-=40;
- NSArray*notes=@[@"九键采用 Rime + 雾凇拼音引擎，自动学习词频；自定义短语位于 Application Support/NotAKeyboard/rime/custom_phrase_t9.txt。",(physical&&!ignorePhysical)?@"已连接实体键盘 · 仅允许手动打开":@"蓝牙或磁吸键盘接入时解除锁定并收起。",@"始终保留 macOS 系统键盘。横竖屏分别记忆布局、悬浮位置与悬浮球位置。"];
+ NSArray*notes=@[@"九键采用 Rime + 雾凇拼音引擎，自动学习词频；自定义短语位于 Application Support/NotAKeyboardNative/rime/custom_phrase_t9.txt。",(physical&&!ignorePhysical)?@"已连接实体键盘 · 仅允许手动打开":@"蓝牙或磁吸键盘接入时解除锁定并收起。",@"始终保留 macOS 系统键盘。横竖屏分别记忆布局、悬浮位置与悬浮球位置。"];
  for(NSString*t in notes){NSTextField*l=[NSTextField labelWithString:t];l.textColor=NSColor.secondaryLabelColor;l.font=[NSFont systemFontOfSize:12.5];l.frame=NSMakeRect(25,y+2,575,20);[v addSubview:l];y-=26;}
  NSArray *row1N=@[@"打开自定义词库",@"重载词库",@"恢复键盘尺寸"];
  int j=0;for(NSString*k in @[@"openUserDict:",@"reloadUserDict:",@"reset:"]){
