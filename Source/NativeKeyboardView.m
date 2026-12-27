@@ -453,7 +453,8 @@
 
     // Normal keyboard layouts
     if (nine) {
-        CGFloat candH = _rimeActive ? MAX(56, MIN(74, content.size.height * 0.25)) : MAX(36, MIN(46, content.size.height * 0.165));
+        // Keep candidate/toolbar slot height strictly constant so keys never jump when typing starts/ends.
+        CGFloat candH = MAX(56, MIN(72, content.size.height * 0.24));
         _candRect = CGRectMake(content.origin.x, content.origin.y, content.size.width, candH);
         [self layoutCandidateBarInRect:_candRect tiny:tiny];
         CGRect body = CGRectMake(content.origin.x, CGRectGetMaxY(_candRect) + gap, content.size.width, MAX(40, CGRectGetMaxY(content) - CGRectGetMaxY(_candRect) - gap));
@@ -579,8 +580,10 @@
 
 - (void)layoutCandidateBarInRect:(CGRect)r tiny:(BOOL)tiny {
     if (!_rimeActive) {
-        // Icon-based toolbar (zero truncation even at 300px)
-        CGFloat x = r.origin.x, h = r.size.height - 4, y = r.origin.y + 2, sp = 5;
+        // Icon-based toolbar centered inside the fixed-height candidate stage (zero jump)
+        CGFloat h = MAX(36, MIN(44, r.size.height - 12));
+        CGFloat y = r.origin.y + (r.size.height - h) * 0.5;
+        CGFloat x = r.origin.x, sp = 5;
         CGFloat langW = tiny ? 48 : 58;
         KBItem *lang = [self makeItem:@"中/英" label:@"中/英" rect:CGRectMake(x, y, langW, h) style:KBKeyStyleAccent];
         lang.isTool = YES; lang.active = YES;
