@@ -1,10 +1,21 @@
-# NotAKeyboard
+# NotAKeyboard (Enhanced Fork)
 
-**V0.1 · Build 11 · macOS arm64**
+**基于 [@Vam-lzy/NotAKeyboard](https://github.com/Vam-lzy/NotAKeyboard) V0.1 (Build 11) 深度增强 · macOS arm64**
 
-[下载 NotAKeyboard V0.1 · ARM64 版（DMG）](https://github.com/Vam-lzy/NotAKeyboard/releases/download/v0.1/NotAKeyboard-V0.1-arm64.dmg)
+> 本分支在一加平板 2 Pro（[onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos)）上对原版进行了触控、九宫格输入法引擎与窗口交互的深度增强。
 
-> 本版面向 Erhai V0.17 用户。以下图片为布局示意，实际界面以 Build 11 为准。锁屏输入和原生虚拟 HID 触摸板尚未提供。
+## 本分支新增与改进
+
+- **原生 Rime + 雾凇拼音九键引擎（替换 `lex.js`）**：内嵌 ARM64 `librime 1.19.0` 与 `iDvel/rime-ice`（`t9` 方案），支持整句智能联想、词频自动学习（`rime_ice.userdb`）、自定义短语（`~/Library/Application Support/NotAKeyboard/rime/custom_phrase_t9.txt`），以及主流九宫格「左侧动态音节栏」逐段锁定与双行候选栏。
+- **九键长按划选**：长按九键 `1–9` 弹出顶部气泡，默认高亮数字、左右滑动可选小写/大写字母（如长按 `3` 可选 `3 / d e f / D E F`），松手即上屏。
+- **专业触摸板升级**：原生 Objective-C 120Hz 触控穿透、真实左右键（支持单手/双手左键拖拽与连击）、指针加速度与多屏边界钳位、5 档灵敏度预设（`0.6×`～`1.75×`）。
+- **智能窗口层级与顶栏重构**：
+  - 点击页面非输入框自动降层退到当前窗口下方（不挡内容），用触摸板点击页面时保持置顶，点击输入框自动跳回最上层（若在仅触摸板态则自动展开键盘+触摸板），悬浮模式亦支持自动避让输入框；
+  - 顶栏改为「模式下拉菜单 + 触摸板下拉菜单 + 快捷设置齿轮按钮 + 锁定 + 长按休眠 + 悬浮球 + 收起」；支持 56×56 吸附悬浮球与更大尺寸缩放角；
+  - 后台异步扫描实体键盘并适配 `sm8750-keyboard`（v0.17.0）。
+- **图标化工具栏、触控编辑面板与颜文字/Emoji**：九键空闲栏改为不截断图标工具栏；编辑面板支持方向十字键 + 「选字模式」+ 行首/行尾/前删 + 高频剪贴编辑；内置分类颜文字、常用 Emoji 与持久化「最近使用」，支持触屏上下滑动。
+
+---
 
 为在一加平板 2 Pro 上运行 macOS 的用户设计的触控键盘。横屏时可以双手分离打字，在中间移动鼠标。竖屏时可以把九键缩成小窗，或只留下触摸板。
 
@@ -63,16 +74,16 @@
 在安装 Xcode Command Line Tools 的 Apple Silicon Mac 上，从仓库根目录运行：
 
 ```bash
-bash Source/build.sh
-codesign --verify --deep --strict --verbose=2 NotAKeyboard.app
+bash Source/fetch_deps.sh   # 首次构建自动下载 librime 1.19.0 与 rime-ice 词库到 ThirdParty/
+bash Source/build.sh        # 编译 Rime 九键词库、签名并打包 NotAKeyboard.app
+python3 Source/verify.py    # 校验签名与资源完整性
 ```
 
-如需生成本机安装的 Apple Installer 包，运行 `bash package.sh`。该脚本调用 macOS 的 pkgbuild，目标目录为 `/Applications`。请避免与用户目录版重复安装。生成的包没有开发者证书签名或公证。
+`ThirdParty/` 已列入 `.gitignore`，不会提交大体积二进制到仓库。如需生成本机安装的 Apple Installer 包，运行 `bash package.sh`。
 
-原生窗口、触控和输入逻辑位于 `Source/main.m`，键盘界面与离线词库位于 `Source/Resources`。发布前请在目标平板复核权限、横竖屏高度、右键菜单、语言切换和实体键盘热插拔。
+## 作者、致谢与开源许可
 
-## 作者与致谢
-
-[@Vam-lzy](https://github.com/Vam-lzy) · NotAKeyboard V0.1
-
-感谢 [yzddmr6/onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos) 项目。离线词库使用 [jieba](https://github.com/fxsjy/jieba) 与 [pypinyin](https://github.com/mozillazg/python-pinyin)，第三方许可见 [ThirdParty.txt](Source/Resources/ThirdParty.txt)。
+- 上游原作者：[@Vam-lzy](https://github.com/Vam-lzy) · [Vam-lzy/NotAKeyboard](https://github.com/Vam-lzy/NotAKeyboard)
+- 硬件适配项目：[yzddmr6/onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos)
+- 九键输入引擎：[rime/librime](https://github.com/rime/librime)（BSD-3-Clause）
+- 九键现代汉语词库：[iDvel/rime-ice](https://github.com/iDvel/rime-ice)（GPL-3.0）

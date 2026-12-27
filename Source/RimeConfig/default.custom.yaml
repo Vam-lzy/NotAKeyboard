@@ -1,0 +1,4 @@
+patch:
+  schema_list:
+    - schema: t9
+  menu/page_size: 9

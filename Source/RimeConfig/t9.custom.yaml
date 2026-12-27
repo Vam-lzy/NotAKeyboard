@@ -1,0 +1,19 @@
+patch:
+  engine/processors:
+    - ascii_composer
+    - recognizer
+    - key_binder
+    - speller
+    - punctuator
+    - selector
+    - navigator
+    - express_editor
+  engine/translators:
+    - punct_translator
+    - script_translator
+    - table_translator@custom_phrase
+  engine/filters:
+    - simplifier@emoji
+    - uniquifier
+  translator/spelling_hints: 100
+  translator/always_show_comments: true

@@ -3,3 +3,4 @@
 *.pkg
 *.zip
 __pycache__/
+ThirdParty/

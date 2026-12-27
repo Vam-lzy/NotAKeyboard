@@ -2,10 +2,46 @@
 set -eu
 cd "$(dirname "$0")"
 app=../NotAKeyboard.app
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp Resources/* "$app/Contents/Resources/"
+rime_lib=../ThirdParty/librime/dist/lib
+rime_inc=../ThirdParty/librime/dist/include
+rime_bin=../ThirdParty/librime/dist/bin
+rime_data=../ThirdParty/rime-data
+
+if [ ! -f "$rime_lib/librime.1.19.0.dylib" ] || [ ! -f "$rime_data/t9.schema.yaml" ]; then
+  bash ./fetch_deps.sh
+fi
+cp RimeConfig/default.custom.yaml "$rime_data/default.custom.yaml"
+cp RimeConfig/t9.custom.yaml "$rime_data/t9.custom.yaml"
+
+if [ ! -f "$rime_data/build/t9.prism.bin" ]; then
+  mkdir -p "$rime_data/build"
+  DYLD_LIBRARY_PATH="$rime_lib" "$rime_bin/rime_deployer" --build "$rime_data" "$rime_data"
+fi
+
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/rime" "$app/Contents/Frameworks"
+
+for f in Resources/*; do
+  base="$(basename "$f")"
+  if [ "$base" = "lex.js" ]; then continue; fi
+  cp "$f" "$app/Contents/Resources/"
+done
 cp Info.plist "$app/Contents/"
+
+# Bundle prebuilt rime-ice T9 data (compiled prism/table + schema + opencc + dicts for user redeploy)
+cp -R "$rime_data/build" "$rime_data/opencc" "$rime_data/cn_dicts" "$app/Contents/Resources/rime/"
+cp "$rime_data"/*.yaml "$rime_data/custom_phrase.txt" "$app/Contents/Resources/rime/"
+
+# Thin arm64 librime into app bundle Frameworks
+lipo -thin arm64 "$rime_lib/librime.1.19.0.dylib" -output "$app/Contents/Frameworks/librime.1.dylib"
+install_name_tool -id "@rpath/librime.1.dylib" "$app/Contents/Frameworks/librime.1.dylib"
+
 bin="$app/Contents/MacOS/NotAKeyboard"
 cc=(xcrun clang -arch arm64 -mmacosx-version-min=14.0)
-"${cc[@]}" -fobjc-arc -fblocks -O2 main.m -framework Cocoa -framework WebKit -framework ApplicationServices -framework Carbon -framework IOKit -framework ServiceManagement -o "$bin"
-codesign --force --sign - "$app"
+"${cc[@]}" -fobjc-arc -fblocks -O2 -I. -I"$rime_inc" main.m RimeBridge.m \
+  "$app/Contents/Frameworks/librime.1.dylib" -Wl,-rpath,@executable_path/../Frameworks \
+  -framework Cocoa -framework WebKit -framework ApplicationServices -framework Carbon -framework IOKit -framework ServiceManagement \
+  -o "$bin"
+
+codesign --force --sign - "$app/Contents/Frameworks/librime.1.dylib"
+codesign --force --deep --sign - "$app"

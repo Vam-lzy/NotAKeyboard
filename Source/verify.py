@@ -2,10 +2,19 @@ from pathlib import Path
 from struct import unpack_from as u
 from hashlib import sha256
 import plistlib
-p=Path(__file__).resolve().parent.parent/'NotAKeyboard.app/Contents'
+import subprocess
+
+root=Path(__file__).resolve().parent.parent/'NotAKeyboard.app'
+p=root/'Contents'
 r=(p/'_CodeSignature/CodeResources').read_bytes()
 f=plistlib.loads(r)['files2']
-for k,v in f.items():assert sha256((p/k).read_bytes()).digest()==v['hash2'],k
+nested=0
+for k,v in f.items():
+ if 'hash2' in v:
+  assert sha256((p/k).read_bytes()).digest()==v['hash2'],k
+ else:
+  assert 'cdhash' in v and (p/k).exists(),k
+  nested+=1
 b=(p/'MacOS/NotAKeyboard').read_bytes()
 i=32
 for _ in range(u('<I',b,16)[0]):
@@ -23,4 +32,5 @@ def check(j,x):
 check(-1,(p/'Info.plist').read_bytes())
 check(-3,r)
 for j in range(count):check(j,b[j<<pg:min(lim,(j+1)<<pg)])
-print('OK',count,'pages,',len(f),'resources')
+subprocess.run(['codesign','--verify','--deep','--strict',str(root)],check=True)
+print('OK',count,'pages,',len(f),'resources (nested:',nested,')')
