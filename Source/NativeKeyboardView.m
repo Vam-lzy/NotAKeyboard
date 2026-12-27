@@ -1094,19 +1094,19 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         fillGradRoundRect(nil, r, rad, th.accentTop, th.accentBottom);
     } else if (it.style == KBKeyStyleSyllable) {
         CGRect sh = CGRectOffset(r, 0, 1.5);
-        fillRoundRect(nil, sh, rad, th.keyShadow);
+        fillRoundRect(nil, sh, rad, _glass ? [NSColor colorWithWhite:0 alpha:.045] : th.keyShadow);
         fillGradRoundRect(nil, r, rad, th.sylTop, th.sylBottom);
     } else if (it.style == KBKeyStyleUtil || it.style == KBKeyStyleMod) {
         CGRect sh = CGRectOffset(r, 0, 1.5);
-        fillRoundRect(nil, sh, rad, th.keyShadow);
-        if (_glass) fillRoundRect(nil,r,rad,[NSColor colorWithWhite:.94 alpha:.56]); else fillGradRoundRect(nil, r, rad, th.utilTop, th.utilBottom);
+        fillRoundRect(nil, sh, rad, _glass ? [NSColor colorWithWhite:0 alpha:.045] : th.keyShadow);
+        if (_glass) fillRoundRect(nil,r,rad,[NSColor colorWithWhite:.89 alpha:.34]); else fillGradRoundRect(nil, r, rad, th.utilTop, th.utilBottom);
         strokeRoundRect(r, rad, th.keyBorder, 1.0);
     } else if (it.style == KBKeyStyleAccent) {
         fillRoundRect(nil, r, rad, th.pillActiveBg);
     } else {
         CGRect sh = CGRectOffset(r, 0, 1.5);
-        fillRoundRect(nil, sh, rad, th.keyShadow);
-        if (_glass) fillRoundRect(nil,r,rad,[NSColor colorWithWhite:1 alpha:.62]); else fillGradRoundRect(nil, r, rad, th.keyTop, th.keyBottom);
+        fillRoundRect(nil, sh, rad, _glass ? [NSColor colorWithWhite:0 alpha:.045] : th.keyShadow);
+        if (_glass) fillRoundRect(nil,r,rad,[NSColor colorWithWhite:1 alpha:.46]); else fillGradRoundRect(nil, r, rad, th.keyTop, th.keyBottom);
         strokeRoundRect(r, rad, th.keyBorder, 1.0);
     }
 
@@ -1248,7 +1248,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
     // Panel surface (semi-transparent over NSVisualEffectView for real frosted glass)
     CGContextClearRect(ctx,dirtyRect);
     CGFloat panelRad = 18;
-    fillRoundRect(ctx, b, panelRad, _glass ? [NSColor colorWithWhite:1 alpha:0.19] : th.panelBg);
+    fillRoundRect(ctx, b, panelRad, _glass ? [NSColor colorWithWhite:1 alpha:0.06] : th.panelBg);
     if (panelRad > 0) strokeRoundRect(b, panelRad, th.panelBorder, 1.0);
 
     // Center grip bar in top bar

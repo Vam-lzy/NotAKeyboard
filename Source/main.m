@@ -211,7 +211,7 @@ static BOOL hardware(void){
 -(void)updateHealth{
  BOOL trust=AXIsProcessTrusted();
  if(trust!=lastTrust){lastTrust=trust;[self watchEditor];if(prefs.visible)[self settings:nil];}
- NSString *state=[NSString stringWithFormat:@"B13-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
+ NSString *state=[NSString stringWithFormat:@"B14-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
  if(![[D stringForKey:@"health"] isEqual:state])[D setObject:state forKey:@"health"];
 }
 -(BOOL)isDarkAppearance{
@@ -236,7 +236,7 @@ static BOOL hardware(void){
  if(!ready||!kbView)return;
  BOOL dark=[self isDarkAppearance];
  BOOL frosted=[D integerForKey:@"theme"]==3;
- glass.material=frosted?NSVisualEffectMaterialUnderWindowBackground:dark?NSVisualEffectMaterialHUDWindow:NSVisualEffectMaterialPopover;
+ glass.material=frosted?NSVisualEffectMaterialMenu:dark?NSVisualEffectMaterialHUDWindow:NSVisualEffectMaterialPopover;
  glass.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
  glass.layer.cornerRadius=minimized?28.0:18.0;
  NSDictionary *cfg=@{@"mode":@(mode),@"top":@(atTop),@"padStyle":@(mode<4?0:ON(padOnly)?2:ON(floatPad)?1:0),@"lock":@(locked),@"fn":@(ON(fn)),@"avoid":@(ON(avoid)),@"sound":@(ON(sound)),@"mini":@(minimized),@"glass":@(frosted),@"dark":@(dark)};
@@ -304,7 +304,7 @@ static BOOL hardware(void){
  contextPending=NO;[self dropMirror];
  behind=YES;
  panel.level=NSNormalWindowLevel;
- [panel orderBack:nil];
+ [panel orderOut:nil];
  [kbView clearComposition];
  item.button.contentTintColor=nil;
  [self updateHealth];
@@ -374,7 +374,7 @@ static BOOL hardware(void){
  if(minimized)[self exitBall];else [self enterBall];
 }
 -(void)pin:(id)sender{
- locked=!locked;if(locked)[self show];else if(!selected)[self tuckBehind];else [self refresh];
+ clickSerial++;probeToken=0;locked=!locked;[self refresh];if(locked){if(!panel.visible||behind)[self show];}else if(!selected)[self tuckBehind];
 }
 static void changedFocus(AXObserverRef observer,AXUIElementRef e,CFStringRef name,void *ctx){
  App *a=(__bridge App*)ctx;
@@ -404,7 +404,7 @@ static void changedFocus(AXObserverRef observer,AXUIElementRef e,CFStringRef nam
  BOOL fresh=touch&&focusTime>=lastTap-.02&&focusTime<lastTap+1.2;
  BOOL usable=!(NSPointInRect(p,panel.frame)&&panel.visible&&!behind)&&NSPointInRect(p,NSScreen.screens.firstObject.visibleFrame);
  if(!usable&&!touch)return;
- if(NSApp.active&&(prefs.keyWindow||about.keyWindow))return;
+ if(!usable)return;
  NSRect r=NSMakeRect(p.x,p.y,1,1);
  BOOL hit=usable&&fieldAt(p,&r);
  lastHit=hit?@"命中输入框":@"未命中";
@@ -1017,7 +1017,7 @@ static double padScaleForLevel(NSInteger lv){
  void (^add)(NSString*,SEL,NSString*,BOOL)=^(NSString*t,SEL a,NSString*k,BOOL on){
   NSMenuItem*j=[m addItemWithTitle:t action:a keyEquivalent:@""];j.target=self;j.representedObject=k;j.state=on;
  };
- [m addItemWithTitle:[NSString stringWithFormat:@"Native 13 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
+ [m addItemWithTitle:[NSString stringWithFormat:@"Native 14 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
  add(panel.visible&&!minimized&&!behind?@"隐藏键盘":@"显示键盘",@selector(toggle:),nil,NO);
  add(minimized?@"从悬浮球展开":@"缩成悬浮球",@selector(toggleBall:),nil,minimized);
  add(@"锁定键盘",@selector(pin:),nil,locked);
@@ -1278,6 +1278,7 @@ static double padScaleForLevel(NSInteger lv){
  [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(awake:) name:@"com.apple.screenIsUnlocked" object:nil];
  // Dock activation and return to the editor are not outside taps.
  void (^clicked)(void)=^{dispatch_async(dispatch_get_main_queue(),^{[weak probe:YES point:NSEvent.mouseLocation];});};
+ [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown handler:^NSEvent*(NSEvent*e){App*a=weak;if(a&&e.window&&(e.window==a->prefs||e.window==a->about)){a->clickSerial++;a->probeToken=0;a->selected=NO;[a tuckBehind];}return e;}];
  monitor=[NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown handler:^(NSEvent*e){
   if(e.CGEvent&&CGEventGetIntegerValueField(e.CGEvent,kCGEventSourceUserData)!=0x4e414b)[weak probe:NO point:(e.window?[e.window convertPointToScreen:e.locationInWindow]:e.locationInWindow)];
  }];
