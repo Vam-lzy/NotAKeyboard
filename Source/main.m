@@ -277,13 +277,16 @@ static BOOL hardware(void){
  NSInteger mode;NSRect field;double recent;NSMutableDictionary *fingers;
 }
 @end
+static NSURL *loginAgentURL(void){
+ return [NSURL fileURLWithPath:[NSHomeDirectory() stringByAppendingPathComponent:@"Library/LaunchAgents/com.vamlzy.NotAKeyboard.login.plist"]];
+}
 @implementation App
 -(NSString*)slot{return portrait?@"P":@"L";}
 -(NSString*)frameName{return [NSString stringWithFormat:@"%@%ld%@",[self slot],(long)mode,mode<4?@"":ON(padOnly)?@"only":ON(floatPad)?@"plus":@""];}
 -(void)updateHealth{
  BOOL trust=AXIsProcessTrusted();
  if(trust!=lastTrust){lastTrust=trust;if(trust&&ON(closeOther))[self syncOther:YES];[self watchEditor];if(prefs.visible)[self settings:nil];}
- NSString *state=[NSString stringWithFormat:@"B21-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
+ NSString *state=[NSString stringWithFormat:@"B22-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
  if(![[D stringForKey:@"health"] isEqual:state])[D setObject:state forKey:@"health"];
 }
 -(BOOL)isDarkAppearance{
@@ -408,24 +411,31 @@ static BOOL hardware(void){
  [self place];[panel orderFrontRegardless];[self refresh];
 }
 -(void)syncOther:(BOOL)suppress {
- if(suppress&&(!ready||!AXIsProcessTrusted()||!ON(closeOther)))return;
- if(sessionLocked || (!suppress && !ON(restoreErhai)))return;
+ if(sessionLocked || (suppress && (!ready || !AXIsProcessTrusted() || !ON(closeOther))))return;
  NSDictionary *filter=@{(__bridge id)kTISPropertyBundleID:@"org.erhai.inputmethod.touchkeyboard"};
  NSArray *list=CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)filter,true));
  TISInputSourceRef src=(__bridge TISInputSourceRef)list.firstObject;
- if(!src)return;
- BOOL active=[(__bridge NSNumber*)TISGetInputSourceProperty(src,kTISPropertyInputSourceIsSelected) boolValue];
+ if(!src){[D setObject:@"未找到 Erhai 输入源" forKey:@"otherKeyboardStatus"];return;}
+ BOOL enabled=[(__bridge NSNumber*)TISGetInputSourceProperty(src,kTISPropertyInputSourceIsEnabled) boolValue];
+ BOOL selected=[(__bridge NSNumber*)TISGetInputSourceProperty(src,kTISPropertyInputSourceIsSelected) boolValue];
  if(suppress){
-  if(!active)return;
-  OSStatus result=TISDeselectInputSource(src);
-  if(!result)[D setBool:YES forKey:@"restoreErhai"];
-  else NSLog(@"Erhai deselect failed %d",(int)result);
- }else{
-  if(!active && (!physical||ignorePhysical)){
-   OSStatus result=TISSelectInputSource(src);
-   if(result){NSLog(@"Erhai restore failed %d",(int)result);return;}
+  if(!enabled){[D setObject:@"已关闭" forKey:@"otherKeyboardStatus"];return;}
+  // Select an available ASCII source before disabling the Erhai input method.
+  if(selected){
+   NSDictionary *abc=@{(__bridge id)kTISPropertyInputSourceID:@"com.apple.keylayout.ABC"};
+   NSArray *layouts=CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)abc,false));
+   if(layouts.count)TISSelectInputSource((__bridge TISInputSourceRef)layouts.firstObject);
   }
-  [D removeObjectForKey:@"restoreErhai"];
+  [D setBool:YES forKey:@"restoreErhai"];
+  OSStatus result=TISDisableInputSource(src);
+  if(result){
+   [D removeObjectForKey:@"restoreErhai"];
+   [D setObject:[NSString stringWithFormat:@"系统拒绝关闭 Erhai（%d）",(int)result] forKey:@"otherKeyboardStatus"];
+  }else [D setObject:@"已关闭 Erhai 键盘" forKey:@"otherKeyboardStatus"];
+ }else if(ON(restoreErhai)){
+  OSStatus result=TISEnableInputSource(src);
+  if(!result){[D removeObjectForKey:@"restoreErhai"];[D setObject:@"已恢复 Erhai 键盘" forKey:@"otherKeyboardStatus"];}
+  else [D setObject:[NSString stringWithFormat:@"恢复失败（%d）",(int)result] forKey:@"otherKeyboardStatus"];
  }
 }
 -(void)applicationWillTerminate:(NSNotification*)n{
@@ -1001,8 +1011,19 @@ static double padScaleForLevel(NSInteger lv){
  }
  if([k isEqual:@"bypass"]){ignorePhysical=!ignorePhysical;if(physical&&!ignorePhysical)[self hide];return;}
  if([k isEqual:@"login"]){
-  NSError *err=nil;SMAppService *service=SMAppService.mainAppService;
-  if(service.status==SMAppServiceStatusEnabled)[service unregisterAndReturnError:&err];else [service registerAndReturnError:&err];
+  NSError *err=nil;
+  NSURL *url=loginAgentURL();
+  BOOL exists=[[NSFileManager defaultManager] fileExistsAtPath:url.path];
+  if(exists){
+   [[NSFileManager defaultManager] removeItemAtURL:url error:&err];
+  }else{
+   NSURL *app=NSBundle.mainBundle.bundleURL;
+   NSDictionary *agent=@{@"Label":@"com.vamlzy.NotAKeyboard.login",
+     @"ProgramArguments":@[@"/usr/bin/open",@"-a",app.path],
+     @"RunAtLoad":@YES,@"LimitLoadToSessionType":@"Aqua"};
+   [[NSFileManager defaultManager] createDirectoryAtURL:[url URLByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:&err];
+   if(!err)[agent writeToURL:url error:&err];
+  }
   if(err)[[NSAlert alertWithError:err] runModal];
  }else{
   [D setBool:![D boolForKey:k] forKey:k];
@@ -1027,7 +1048,7 @@ static double padScaleForLevel(NSInteger lv){
  void (^add)(NSString*,SEL,NSString*,BOOL)=^(NSString*t,SEL a,NSString*k,BOOL on){
   NSMenuItem*j=[m addItemWithTitle:t action:a keyEquivalent:@""];j.target=self;j.representedObject=k;j.state=on;
  };
- [m addItemWithTitle:[NSString stringWithFormat:@"Native 21 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
+ [m addItemWithTitle:[NSString stringWithFormat:@"Build 22 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
  add(panel.visible&&!minimized&&!behind?@"隐藏键盘":@"显示键盘",@selector(toggle:),nil,NO);
  add(minimized?@"从悬浮球展开":@"缩成悬浮球",@selector(toggleBall:),nil,minimized);
  [m addItemWithTitle:[@"右键 · " stringByAppendingString:rightStatus?:@"CGEvent"] action:nil keyEquivalent:@""];
@@ -1119,7 +1140,7 @@ static double padScaleForLevel(NSInteger lv){
  NSArray *items=@[@[@"login",@"登录后启动"],@[@"avoid",@"自动避让输入框"],@[@"fn",@"显示 F1 – F12 功能键行（26 键）"],@[@"sound",@"按键音"],@[@"closeOther",@"关闭其他软键盘"]];
  int y=628;
  for(NSArray*a in items){
-  NSSwitch*w=[[NSSwitch alloc]initWithFrame:NSMakeRect(540,y,52,30)];w.identifier=a[0];w.state=[a[0] isEqual:@"login"]?SMAppService.mainAppService.status==SMAppServiceStatusEnabled:[D boolForKey:a[0]];w.target=self;w.action=@selector(change:);[v addSubview:w];
+  NSSwitch*w=[[NSSwitch alloc]initWithFrame:NSMakeRect(540,y,52,30)];w.identifier=a[0];w.state=[a[0] isEqual:@"login"]?[[NSFileManager defaultManager] fileExistsAtPath:loginAgentURL().path]:[D boolForKey:a[0]];w.target=self;w.action=@selector(change:);[v addSubview:w];
   NSTextField*l=[NSTextField labelWithString:a[1]];l.font=[NSFont systemFontOfSize:16];l.frame=NSMakeRect(25,y+3,500,24);[v addSubview:l];y-=40;
  }
  NSTextField *thLbl=[NSTextField labelWithString:@"键盘外观"];thLbl.font=[NSFont systemFontOfSize:16];thLbl.frame=NSMakeRect(25,y+2,130,24);[v addSubview:thLbl];
