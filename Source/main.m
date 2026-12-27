@@ -1,16 +1,16 @@
 #import <Cocoa/Cocoa.h>
-#import <WebKit/WebKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
 #import <IOKit/hid/IOHIDManager.h>
 #import <ServiceManagement/ServiceManagement.h>
 #import <objc/message.h>
 #import "RimeBridge.h"
+#import "NativeKeyboardView.h"
 static NSRect NSConstrainRect(NSRect r,NSRect f){r.size.width=MIN(r.size.width,f.size.width);r.size.height=MIN(r.size.height,f.size.height);r.origin.x=MAX(f.origin.x,MIN(r.origin.x,NSMaxX(f)-r.size.width));r.origin.y=MAX(f.origin.y,MIN(r.origin.y,NSMaxY(f)-r.size.height));return r;}
 #define D NSUserDefaults.standardUserDefaults
 #define ON(k) [D boolForKey:@#k]
 #define AFTER(t,...) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((t)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{__VA_ARGS__;})
-static NSString *json(id x){return [[NSString alloc]initWithData:[NSJSONSerialization dataWithJSONObject:x options:0 error:nil] encoding:NSUTF8StringEncoding];}
 static void openURL(NSString*s){[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:s]];}
 static NSDictionary *codes;
 static void key(NSString*k,NSArray*m,BOOL text){
@@ -184,21 +184,19 @@ static BOOL hardware(void){
 -(void)mouseDragged:(NSEvent*)e{self.input(-1,@"move",[self convertPoint:e.locationInWindow fromView:nil]);}
 -(void)mouseUp:(NSEvent*)e{self.input(-1,@"up",[self convertPoint:e.locationInWindow fromView:nil]);}
 @end
-@interface App:NSObject<NSApplicationDelegate,WKScriptMessageHandler,WKNavigationDelegate>{
- Panel *panel;WKWebView *web;NSStatusItem *item;NSWindow *prefs,*about;
+@interface App:NSObject<NSApplicationDelegate,NativeKeyboardDelegate>{
+ Panel *panel;NSVisualEffectView *glass;NativeKeyboardView *kbView;NSStatusItem *item;NSWindow *prefs,*about;
  id monitor,background;BOOL ready,locked,physical,selected,portrait,sessionLocked;
  NSUInteger clickSerial; double manualTime; BOOL lastTrust,ignorePhysical,dragging,leftBtnDown,hwBusy,minimized,ballMoved,behind; NSUInteger peak; double travel,padTime,lastDirect,lastMouse,lastClickTime,leftBtnTravel; BOOL mouseActive; NSUInteger maxTouches; BOOL contextPending,atTop; double contextTime; CGPoint contextPos,lastClickPos; int clickCount;
  CGRect padRect,padLeftRect,padRightRect,padSoloBtnRect,padResizeRect;
  NSMutableDictionary<NSNumber*,NSString*> *nativeRole;
  NSNumber *leftBtnTouchId,*ballTouchId; NSPoint leftBtnLastPt,rightBtnDownPt,ballDragStart,ballStartOrigin;
- NSUInteger hwTick;
  RimeBridge *rime;
  dispatch_queue_t ioQueue;
  IOHIDManagerRef hidMgr;
  IONotificationPortRef ioPort;
  io_object_t coverNotif;
- NSString *lastCfgJson;
- double jsMoveTime; NSPoint jsMovePt;
+ NSDictionary *lastCfg;
  AXObserverRef obs;pid_t observed; double lastTap,focusTime;NSPoint tapPoint;BOOL directTap;
  Panel *mirror;NSArray *entries;CGRect box;NSUInteger sessionToken;
  NSUInteger menuSerial;pid_t menuPID;id menuWindow;CGPoint anchor,sample;CGRect menuFrame;
@@ -210,11 +208,10 @@ static BOOL hardware(void){
 @implementation App
 -(NSString*)slot{return portrait?@"P":@"L";}
 -(NSString*)frameName{return [NSString stringWithFormat:@"%@%ld%@",[self slot],(long)mode,mode<4?@"":ON(padOnly)?@"only":ON(floatPad)?@"plus":@""];}
--(void)js:(NSString*)s{[web evaluateJavaScript:s completionHandler:nil];}
 -(void)updateHealth{
  BOOL trust=AXIsProcessTrusted();
  if(trust!=lastTrust){lastTrust=trust;[self watchEditor];if(prefs.visible)[self settings:nil];}
- NSString *state=[NSString stringWithFormat:@"B11 ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
+ NSString *state=[NSString stringWithFormat:@"B12-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
  if(![[D stringForKey:@"health"] isEqual:state])[D setObject:state forKey:@"health"];
 }
 -(BOOL)isDarkAppearance{
@@ -236,12 +233,15 @@ static BOOL hardware(void){
 -(void)refresh{
  item.button.contentTintColor=(panel.visible&&!behind)?NSColor.systemBlueColor:nil;
  [self updateHealth];
- if(!ready)return;
- NSDictionary *cfg=@{@"mode":@(mode),@"top":@(atTop),@"padStyle":@(mode<4?0:ON(padOnly)?2:ON(floatPad)?1:0),@"lock":@(locked),@"fn":@(ON(fn)),@"avoid":@(ON(avoid)),@"sound":@(ON(sound)),@"mini":@(minimized),@"dark":@([self isDarkAppearance])};
- NSString *cfgJson=json(cfg);
- if([cfgJson isEqual:lastCfgJson])return;
- lastCfgJson=cfgJson;
- [self js:[NSString stringWithFormat:@"render(%@)",cfgJson]];
+ if(!ready||!kbView)return;
+ BOOL dark=[self isDarkAppearance];
+ glass.material=dark?NSVisualEffectMaterialHUDWindow:NSVisualEffectMaterialPopover;
+ glass.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
+ glass.layer.cornerRadius=minimized?28.0:(mode==1?0.0:18.0);
+ NSDictionary *cfg=@{@"mode":@(mode),@"top":@(atTop),@"padStyle":@(mode<4?0:ON(padOnly)?2:ON(floatPad)?1:0),@"lock":@(locked),@"fn":@(ON(fn)),@"avoid":@(ON(avoid)),@"sound":@(ON(sound)),@"mini":@(minimized),@"dark":@(dark)};
+ if([cfg isEqualToDictionary:lastCfg])return;
+ lastCfg=cfg;
+ [kbView applyConfig:cfg];
 }
 -(NSString*)ballKey{return [[self slot] stringByAppendingString:@"BallPos"];}
 -(void)place{
@@ -303,7 +303,7 @@ static BOOL hardware(void){
  behind=YES;
  panel.level=NSNormalWindowLevel;
  [panel orderBack:nil];
- [self js:@"clear()"];
+ [kbView clearComposition];
  item.button.contentTintColor=nil;
  [self updateHealth];
 }
@@ -323,7 +323,7 @@ static BOOL hardware(void){
 -(void)screen:(id)n{[self place];}
 -(void)mode:(NSMenuItem*)m{minimized=NO;[rime resetState];[D setBool:NO forKey:@"padOnly"];[D setInteger:m.tag forKey:[self slot]];[self show];}
 -(void)hide{
- sessionToken++;[self dropMirror];menuSerial++;menuWindow=nil;hoverTitle=nil;contextPending=NO;clickSerial++;[self releasePad];[rime resetState];locked=NO;selected=NO;minimized=NO;behind=NO;ballTouchId=nil;panel.level=NSFloatingWindowLevel+3;[panel orderOut:nil];[fingers removeAllObjects];[self js:@"clear()"];item.button.contentTintColor=nil;[self updateHealth];
+ sessionToken++;[self dropMirror];menuSerial++;menuWindow=nil;hoverTitle=nil;contextPending=NO;clickSerial++;[self releasePad];[rime resetState];locked=NO;selected=NO;minimized=NO;behind=NO;ballTouchId=nil;panel.level=NSFloatingWindowLevel+3;[panel orderOut:nil];[fingers removeAllObjects];[kbView clearComposition];item.button.contentTintColor=nil;[self updateHealth];
 }
 -(void)show{
  if(sessionLocked)return;
@@ -784,7 +784,7 @@ static double padScaleForLevel(NSInteger lv){
   [a->rime redeploy];
   dispatch_async(dispatch_get_main_queue(),^{
    App *m=weak;if(!m)return;
-   [m js:@"clear()"];
+   [m->kbView clearComposition];
   });
  });
 }
@@ -915,96 +915,78 @@ static double padScaleForLevel(NSInteger lv){
 -(void)pad:(NSDictionary*)b{
  [self padTouchId:b[@"id"] phase:b[@"phase"] point:NSMakePoint([b[@"x"] doubleValue],[b[@"y"] doubleValue])];
 }
-static CGRect parseRectDict(id d){
- if(![d isKindOfClass:NSDictionary.class])return CGRectZero;
- NSDictionary *m=(NSDictionary*)d;
- CGFloat w=[m[@"w"] doubleValue],h=[m[@"h"] doubleValue];
- if(w<=0||h<=0)return CGRectZero;
- return CGRectMake([m[@"x"] doubleValue],[m[@"y"] doubleValue],w,h);
-}
--(void)userContentController:(WKUserContentController*)u didReceiveScriptMessage:(WKScriptMessage*)message{
- if(!message.frameInfo.mainFrame||![message.body isKindOfClass:NSDictionary.class])return;
- NSDictionary *b=message.body;NSString *t=b[@"type"];
- if([t isEqual:@"ready"]){
-  ready=YES;lastCfgJson=nil;
-  NSArray *rec=[D arrayForKey:@"recentSyms"];
-  if(rec.count)[self js:[NSString stringWithFormat:@"setRecent(%@)",json(rec)]];
-  [self refresh];[self syncOther:ON(closeOther)];return;
- }
- if([t isEqual:@"recentSyms"]){
-  if([b[@"list"] isKindOfClass:NSArray.class])[D setObject:b[@"list"] forKey:@"recentSyms"];
-  return;
- }
- if([t isEqual:@"rime"]){
-  RimeBridge *rb=[self ensureRime];
-  if(!rb)return;
-  NSString *op=b[@"op"];
-  NSDictionary *res=nil;
-  if([op isEqual:@"pick"])res=[rb selectCandidate:[b[@"idx"] integerValue]];
-  else if([op isEqual:@"delete"])res=[rb deleteCandidate:[b[@"idx"] integerValue]];
-  else if([op isEqual:@"syl"])res=[rb lockSyllable:b[@"v"]];
-  else res=[rb processInput:op value:b[@"v"]];
-  NSString *commit=res[@"commit"];
-  if([commit isKindOfClass:NSString.class]&&commit.length>0)key(commit,nil,YES);
-  [self js:[NSString stringWithFormat:@"rimeState(%@)",json(res)]];
-  return;
- }
- if([t isEqual:@"padLayout"]){
-  padRect=parseRectDict(b[@"pad"]);
-  padLeftRect=parseRectDict(b[@"left"]);
-  padRightRect=parseRectDict(b[@"right"]);
-  padSoloBtnRect=parseRectDict(b[@"soloBtn"]);
-  padResizeRect=parseRectDict(b[@"resize"]);
-  return;
- }
+#pragma mark - NativeKeyboardDelegate
+
+-(void)kbEmitKey:(NSString*)k mods:(NSArray<NSString*>*)mods isText:(BOOL)isText{
  if(!panel.visible||sessionLocked)return;
- if([t isEqual:@"padCancel"]){[self releasePad];return;}
- if(![t isEqual:@"pad"]&&![t isEqual:@"padCancel"]&&![t isEqual:@"padBtn"]){contextPending=NO;[self dropMirror];}
- if([t isEqual:@"key"]||[t isEqual:@"text"])key(b[@"k"],b[@"mods"],[t isEqual:@"text"]);
- else if([t isEqual:@"language"]){
-  TISInputSourceRef current=TISCopyCurrentKeyboardInputSource();
-  BOOL zh=!chinese(current);if(current)CFRelease(current);
-  BOOL ok=selectLang(zh);
-  AFTER(.15,TISInputSourceRef actual=TISCopyCurrentKeyboardInputSource();
-   BOOL matched=actual&&chinese(actual)==zh;
-   if(actual)CFRelease(actual);
-   [self js:[NSString stringWithFormat:@"languageResult(%d,%d)",zh,ok&&matched]]);
- }
- else if([t isEqual:@"lock"])[self pin:nil];
- else if([t isEqual:@"settings"])[self settings:nil];
- else if([t isEqual:@"hide"])[self hide];
- else if([t isEqual:@"ball"]){if(minimized)[self exitBall];else [self enterBall];}
- else if([t isEqual:@"avoid"]){[D setBool:!ON(avoid) forKey:@"avoid"];[self place];}
- else if([t isEqual:@"padStyle"]){minimized=NO;if([b[@"style"] intValue]==2)[rime resetState];[D setBool:[b[@"style"] intValue]==2 forKey:@"padOnly"];[D setBool:[b[@"style"] intValue]==1 forKey:@"floatPad"];[self place];}
- else if([t isEqual:@"mode"]){minimized=NO;[rime resetState];[D setBool:NO forKey:@"padOnly"];[D setInteger:[b[@"mode"] integerValue] forKey:[self slot]];[self place];}
- else if([t isEqual:@"sleep"]){[self hide];[NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/bin/pmset"] arguments:@[@"sleepnow"] error:nil terminationHandler:nil];}
- else if([t isEqual:@"sound"])[[NSSound soundNamed:@"Tink"] play];
- else if([t isEqual:@"pad"])[self pad:b];
- else if([t isEqual:@"padBtn"])[self padBtn:b];
- else if([t isEqual:@"height"]&&mode<=3){
-  NSRect f=NSScreen.screens.firstObject.visibleFrame,r=panel.frame;
-  CGFloat height=[b[@"height"] doubleValue];
-  r.size.height=round(MAX(.28*f.size.height,MIN(.72*f.size.height,height)));
-  CGFloat padY=mode==1?0:8;
-  r.origin.y=atTop?NSMaxY(f)-r.size.height-padY:f.origin.y+padY;
-  [panel setFrame:r display:YES];
-  NSString *hk=[[self slot] stringByAppendingString:(mode==1?@"Height":@"SplitHeight")];
-  [D setDouble:r.size.height/f.size.height forKey:hk];
- }
- else if([t isEqual:@"drag"]||[t isEqual:@"resize"]){
-  NSRect f=NSScreen.screens.firstObject.visibleFrame,r=panel.frame;
-  double x=[b[@"dx"] doubleValue],y=[b[@"dy"] doubleValue];
-  if([t isEqual:@"drag"]){r.origin.x+=x;r.origin.y-=y;}
-  else{
-   CGFloat top=NSMaxY(r);
-   CGFloat minW=ON(padOnly)?240:(mode==4?520:300);
-   CGFloat minH=ON(padOnly)?180:240;
-   r.size.width=MAX(minW,MIN(NSMaxX(f)-r.origin.x,r.size.width+x));
-   r.size.height=MAX(minH,MIN(top-f.origin.y,r.size.height+y));
-   r.origin.y=top-r.size.height;
-  }
-  r=NSConstrainRect(r,f);[panel setFrame:r display:YES];[D setObject:NSStringFromRect(r) forKey:[self frameName]];
- }
+ contextPending=NO;[self dropMirror];
+ key(k,mods,isText);
+}
+-(NSDictionary*)kbRimeAction:(NSString*)op value:(NSString*)val index:(NSInteger)idx{
+ RimeBridge *rb=[self ensureRime];
+ if(!rb)return nil;
+ contextPending=NO;[self dropMirror];
+ NSDictionary *res=nil;
+ if([op isEqual:@"pick"])res=[rb selectCandidate:idx];
+ else if([op isEqual:@"delete"])res=[rb deleteCandidate:idx];
+ else if([op isEqual:@"syl"])res=[rb lockSyllable:val];
+ else res=[rb processInput:op value:val];
+ NSString *commit=res[@"commit"];
+ if([commit isKindOfClass:NSString.class]&&commit.length>0)key(commit,nil,YES);
+ return res;
+}
+-(void)kbSwitchMode:(NSInteger)m{
+ minimized=NO;[rime resetState];[D setBool:NO forKey:@"padOnly"];[D setInteger:m forKey:[self slot]];[self place];
+}
+-(void)kbSetPadStyle:(NSInteger)st{
+ minimized=NO;if(st==2)[rime resetState];[D setBool:(st==2) forKey:@"padOnly"];[D setBool:(st==1) forKey:@"floatPad"];[self place];
+}
+-(void)kbToggleLock{[self pin:nil];}
+-(void)kbOpenSettings{[self settings:nil];}
+-(void)kbToggleBall{if(minimized)[self exitBall];else [self enterBall];}
+-(void)kbHide{[self hide];}
+-(void)kbSleep{[self hide];[NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/bin/pmset"] arguments:@[@"sleepnow"] error:nil terminationHandler:nil];}
+-(void)kbSwitchLanguage{
+ TISInputSourceRef current=TISCopyCurrentKeyboardInputSource();
+ BOOL zh=!chinese(current);if(current)CFRelease(current);
+ BOOL ok=selectLang(zh);
+ AFTER(.15,TISInputSourceRef actual=TISCopyCurrentKeyboardInputSource();
+  BOOL matched=actual&&chinese(actual)==zh;
+  if(actual)CFRelease(actual);
+  NSString *msg=(ok&&matched)?(zh?@"中文输入源":@"英文输入源"):(zh?@"请在系统键盘设置添加简体拼音":@"请在系统键盘设置添加 ABC");
+  [self->kbView showToast:msg duration:(ok&&matched)?1.2:3.0];);
+}
+-(void)kbPlaySound{[[NSSound soundNamed:@"Tink"] play];}
+-(void)kbDragBy:(CGPoint)d{
+ NSRect f=NSScreen.screens.firstObject.visibleFrame,r=panel.frame;
+ r.origin.x+=d.x;r.origin.y-=d.y;
+ r=NSConstrainRect(r,f);[panel setFrame:r display:YES];[D setObject:NSStringFromRect(r) forKey:[self frameName]];
+}
+-(void)kbResizeBy:(CGPoint)d{
+ NSRect f=NSScreen.screens.firstObject.visibleFrame,r=panel.frame;
+ CGFloat top=NSMaxY(r);
+ CGFloat minW=ON(padOnly)?240:(mode==4?520:300);
+ CGFloat minH=ON(padOnly)?180:240;
+ r.size.width=MAX(minW,MIN(NSMaxX(f)-r.origin.x,r.size.width+d.x));
+ r.size.height=MAX(minH,MIN(top-f.origin.y,r.size.height+d.y));
+ r.origin.y=top-r.size.height;
+ r=NSConstrainRect(r,f);[panel setFrame:r display:YES];[D setObject:NSStringFromRect(r) forKey:[self frameName]];
+}
+-(void)kbSetHeight:(CGFloat)height{
+ if(mode>3)return;
+ NSRect f=NSScreen.screens.firstObject.visibleFrame,r=panel.frame;
+ r.size.height=round(MAX(.28*f.size.height,MIN(.72*f.size.height,height)));
+ CGFloat padY=mode==1?0:8;
+ r.origin.y=atTop?NSMaxY(f)-r.size.height-padY:f.origin.y+padY;
+ [panel setFrame:r display:YES];
+ NSString *hk=[[self slot] stringByAppendingString:(mode==1?@"Height":@"SplitHeight")];
+ [D setDouble:r.size.height/f.size.height forKey:hk];
+}
+-(void)kbSaveRecentSyms:(NSArray<NSString*>*)list{
+ if(list)[D setObject:list forKey:@"recentSyms"];
+}
+-(void)kbPadLayoutChanged:(CGRect)pad left:(CGRect)left right:(CGRect)right soloBtn:(CGRect)soloBtn resize:(CGRect)resize{
+ padRect=pad;padLeftRect=left;padRightRect=right;padSoloBtnRect=soloBtn;padResizeRect=resize;
 }
 -(void)change:(id)s{
  NSString*k=[s isKindOfClass:NSMenuItem.class]?[s representedObject]:[s identifier];
@@ -1136,9 +1118,6 @@ static CGRect parseRectDict(id d){
 }
 -(void)secure:(NSNotification*)n{sessionLocked=YES;[self watchEditor];[self hide];}
 -(void)awake:(NSNotification*)n{sessionLocked=NO;[self watchEditor];[self checkHardware];}
--(void)webViewWebContentProcessDidTerminate:(WKWebView*)view{
- ready=NO;[self syncOther:NO];[view reload];
-}
 -(void)applicationDidFinishLaunching:(NSNotification*)note{
  [D registerDefaults:@{@"avoid":@YES,@"fn":@YES,@"alpha":@1,@"L":@1,@"P":@1,@"padSpeed":@2}];
  fingers=[NSMutableDictionary new];
@@ -1146,14 +1125,21 @@ static CGRect parseRectDict(id d){
  ioQueue=dispatch_queue_create("com.vamlzy.notakeyboard.io",DISPATCH_QUEUE_SERIAL);
  codes=@{@"A":@0,@"S":@1,@"D":@2,@"F":@3,@"H":@4,@"G":@5,@"Z":@6,@"X":@7,@"C":@8,@"V":@9,@"B":@11,@"Q":@12,@"W":@13,@"E":@14,@"R":@15,@"Y":@16,@"T":@17,@"1":@18,@"2":@19,@"3":@20,@"4":@21,@"6":@22,@"5":@23,@"=":@24,@"9":@25,@"7":@26,@"-":@27,@"8":@28,@"0":@29,@"]":@30,@"O":@31,@"U":@32,@"[":@33,@"I":@34,@"P":@35,@"↵":@36,@"L":@37,@"J":@38,@"'":@39,@"K":@40,@";":@41,@"\\":@42,@",":@43,@"/":@44,@"N":@45,@"M":@46,@".":@47,@"⇥":@48,@"空格":@49,@"~":@50,@"⌫":@51,@"⌦":@117,@"esc":@53,@"F1":@122,@"F2":@120,@"F3":@99,@"F4":@118,@"F5":@96,@"F6":@97,@"F7":@98,@"F8":@100,@"F9":@101,@"F10":@109,@"F11":@103,@"F12":@111,@"←":@123,@"→":@124,@"↓":@125,@"↑":@126};
  panel=[[Panel alloc]initWithContentRect:NSMakeRect(0,0,920,400) styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
- panel.backgroundColor=NSColor.clearColor;panel.opaque=NO;panel.hidesOnDeactivate=NO;panel.level=NSFloatingWindowLevel+3;panel.alphaValue=[D doubleForKey:@"alpha"];
+ panel.backgroundColor=NSColor.clearColor;panel.opaque=NO;panel.hasShadow=YES;panel.hidesOnDeactivate=NO;panel.level=NSFloatingWindowLevel+3;panel.alphaValue=[D doubleForKey:@"alpha"];
  panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary|NSWindowCollectionBehaviorStationary;
- WKWebViewConfiguration*c=[WKWebViewConfiguration new];
- c.websiteDataStore=[WKWebsiteDataStore nonPersistentDataStore];
- c.suppressesIncrementalRendering=YES;
- [c.userContentController addScriptMessageHandler:self name:@"native"];
- web=[[WKWebView alloc]initWithFrame:panel.contentView.bounds configuration:c];web.navigationDelegate=self;web.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;web.underPageBackgroundColor=NSColor.clearColor;[panel.contentView addSubview:web];
- Surface *surface=[[Surface alloc]initWithFrame:panel.contentView.bounds];surface.autoresizingMask=web.autoresizingMask;
+ glass=[[NSVisualEffectView alloc]initWithFrame:panel.contentView.bounds];
+ glass.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+ glass.blendingMode=NSVisualEffectBlendingModeBehindWindow;
+ glass.state=NSVisualEffectStateActive;
+ glass.wantsLayer=YES;glass.layer.masksToBounds=YES;
+ [panel.contentView addSubview:glass];
+ kbView=[[NativeKeyboardView alloc]initWithFrame:panel.contentView.bounds];
+ kbView.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+ kbView.delegate=self;
+ NSArray *rec=[D arrayForKey:@"recentSyms"];
+ if(rec.count)[kbView setRecentSymbols:rec];
+ [panel.contentView addSubview:kbView];
+ Surface *surface=[[Surface alloc]initWithFrame:panel.contentView.bounds];surface.autoresizingMask=kbView.autoresizingMask;
  Fingers *g=[[Fingers alloc]initWithTarget:nil action:nil];g.allowedTouchTypes=NSTouchTypeMaskDirect;g.delaysPrimaryMouseButtonEvents=YES;[surface addGestureRecognizer:g];[panel.contentView addSubview:surface];
  __weak App*weak=self;
  surface.input=^(NSInteger i,NSString*p,NSPoint n){
@@ -1166,13 +1152,14 @@ static CGRect parseRectDict(id d){
    if([p isEqual:@"up"])a->mouseActive=NO;
   }else{
    a->lastDirect=now;
-   if(a->mouseActive){a->mouseActive=NO;[a js:@"cancelTouches()"];}
+   if(a->mouseActive){a->mouseActive=NO;[a->kbView cancelAllTouches];}
    if(i==-2){
     if(a->nativeRole.count||a->leftBtnDown||a->dragging){
      [a releasePad];
-     [a js:@"setPadBtn('padLeft',0);setPadBtn('padRight',0)"];
+     [a->kbView setPadButton:@"padLeft" pressed:NO];
+     [a->kbView setPadButton:@"padRight" pressed:NO];
     }
-    [a js:@"cancelTouches()"];return;
+    [a->kbView cancelAllTouches];return;
    }
   }
   a->clickSerial++;
@@ -1181,7 +1168,7 @@ static CGRect parseRectDict(id d){
    NSPoint screenPt=[a->panel convertPointToScreen:NSMakePoint(n.x,a->panel.frame.size.height-n.y)];
    if([p isEqual:@"down"]){
     a->ballTouchId=tid;a->ballDragStart=screenPt;a->ballStartOrigin=a->panel.frame.origin;a->ballMoved=NO;
-    [a js:@"setBallActive(1)"];
+    [a->kbView setBallActive:YES];
    }else if([a->ballTouchId isEqual:tid]){
     if([p isEqual:@"move"]){
      double dx=screenPt.x-a->ballDragStart.x,dy=screenPt.y-a->ballDragStart.y;
@@ -1193,7 +1180,7 @@ static CGRect parseRectDict(id d){
      }
     }else{
      a->ballTouchId=nil;
-     [a js:@"setBallActive(0)"];
+     [a->kbView setBallActive:NO];
      if([p isEqual:@"up"]&&!a->ballMoved){
       [a exitBall];
      }else{
@@ -1213,13 +1200,13 @@ static CGRect parseRectDict(id d){
    BOOL onOverlay=(!CGRectIsEmpty(a->padSoloBtnRect)&&CGRectContainsPoint(a->padSoloBtnRect,n))||(!CGRectIsEmpty(a->padResizeRect)&&CGRectContainsPoint(a->padResizeRect,n));
    if(!onOverlay&&!CGRectIsEmpty(a->padLeftRect)&&CGRectContainsPoint(a->padLeftRect,n)){
     a->nativeRole[tid]=@"left";a->leftBtnTouchId=tid;a->leftBtnLastPt=n;
-    [a js:@"setPadBtn('padLeft',1)"];
+    [a->kbView setPadButton:@"padLeft" pressed:YES];
     [a padBtnLeftDown];
     return;
    }
    if(!onOverlay&&!CGRectIsEmpty(a->padRightRect)&&CGRectContainsPoint(a->padRightRect,n)){
     a->nativeRole[tid]=@"right";a->rightBtnDownPt=n;
-    [a js:@"setPadBtn('padRight',1)"];
+    [a->kbView setPadButton:@"padRight" pressed:YES];
     return;
    }
    if(!onOverlay&&!CGRectIsEmpty(a->padRect)&&CGRectContainsPoint(a->padRect,n)){
@@ -1243,27 +1230,21 @@ static CGRect parseRectDict(id d){
       return;
      }
      [a->nativeRole removeObjectForKey:tid];
-     [a js:@"setPadBtn('padLeft',0)"];
+     [a->kbView setPadButton:@"padLeft" pressed:NO];
      if([a->leftBtnTouchId isEqual:tid]){a->leftBtnTouchId=nil;[a padBtnLeftUp];}
      return;
     }
     if([role isEqual:@"right"]){
      if([p isEqual:@"move"])return;
      [a->nativeRole removeObjectForKey:tid];
-     [a js:@"setPadBtn('padRight',0)"];
+     [a->kbView setPadButton:@"padRight" pressed:NO];
      if([p isEqual:@"up"]&&hypot(n.x-a->rightBtnDownPt.x,n.y-a->rightBtnDownPt.y)<30)[a padBtnRightClick];
      return;
     }
    }
   }
-  if([p isEqual:@"move"]){
-   if(now-a->jsMoveTime<.016&&hypot(n.x-a->jsMovePt.x,n.y-a->jsMovePt.y)<1.5)return;
-   a->jsMoveTime=now;a->jsMovePt=n;
-  }else if([p isEqual:@"down"]||[p isEqual:@"up"]||[p isEqual:@"cancel"]){
-   a->jsMoveTime=0;
-  }
-  [weak js:[NSString stringWithFormat:@"touch(%ld,'%@',%f,%f,performance.now())",(long)i,p,n.x,n.y]];};
- NSURL*r=NSBundle.mainBundle.resourceURL;[web loadFileURL:[r URLByAppendingPathComponent:@"index.html"] allowingReadAccessToURL:r];
+  [a->kbView handleTouchId:i phase:p point:n];};
+ ready=YES;
  item=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];item.button.image=[NSImage imageWithSystemSymbolName:@"keyboard" accessibilityDescription:@"NotAKeyboard"];item.button.target=self;item.button.action=@selector(status:);[item.button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];item.button.toolTip=@"点按显示或收起，右键打开设置";
  [item.button addGestureRecognizer:[[NSPressGestureRecognizer alloc]initWithTarget:self action:@selector(longPress:)]];
  NSMenu*bar=[NSMenu new];NSMenuItem*top=[NSMenuItem new];[bar addItem:top];NSMenu*sub=[NSMenu new];top.submenu=sub;[sub addItemWithTitle:@"关于 NotAKeyboard" action:@selector(about:) keyEquivalent:@""].target=self;[sub addItemWithTitle:@"设置…" action:@selector(settings:) keyEquivalent:@","].target=self;[sub addItemWithTitle:@"退出 NotAKeyboard" action:@selector(quit:) keyEquivalent:@"q"].target=self;NSApp.mainMenu=bar;
@@ -1300,7 +1281,6 @@ static CGRect parseRectDict(id d){
  }];
  SEL sel=NSSelectorFromString(@"addBackgroundTouchMonitorWithHandler:");
  if([NSEvent respondsToSelector:sel])background=((id(*)(id,SEL,id))objc_msgSend)(NSEvent.class,sel,clicked);
- AFTER(5,if(!self->ready){[self->web reload];});
  if(!AXIsProcessTrusted()){[self settings:nil];AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES});}
 }
 @end

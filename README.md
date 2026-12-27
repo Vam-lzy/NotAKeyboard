@@ -1,19 +1,18 @@
-# NotAKeyboard (Enhanced Fork)
+# NotAKeyboard (Pure Native Fork)
 
-**基于 [@Vam-lzy/NotAKeyboard](https://github.com/Vam-lzy/NotAKeyboard) V0.1 (Build 11) 深度增强 · macOS arm64**
+**基于 [@Vam-lzy/NotAKeyboard](https://github.com/Vam-lzy/NotAKeyboard) V0.1 彻底重构为纯原生单进程 AppKit 架构 · Build 12 · macOS arm64**
 
-> 本分支在一加平板 2 Pro（[onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos)）上对原版进行了触控、九宫格输入法引擎与窗口交互的深度增强。
+> 本分支在一加平板 2 Pro（[onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos)）上彻底移除了 `WKWebView` 与 `lex.js`，重构为纯原生 AppKit + `NSVisualEffectView` 硬件毛玻璃 + 原生 `librime` 单进程应用。
 
-## 本分支新增与改进
+## 本分支核心特性
 
-- **原生 Rime + 雾凇拼音九键引擎（替换 `lex.js`）**：内嵌 ARM64 `librime 1.19.0` 与 `iDvel/rime-ice`（`t9` 方案），支持整句智能联想、词频自动学习（`rime_ice.userdb`）、自定义短语（`~/Library/Application Support/NotAKeyboard/rime/custom_phrase_t9.txt`），以及主流九宫格「左侧动态音节栏」逐段锁定与双行候选栏。
-- **九键长按划选**：长按九键 `1–9` 弹出顶部气泡，默认高亮数字、左右滑动可选小写/大写字母（如长按 `3` 可选 `3 / d e f / D E F`），松手即上屏。
-- **专业触摸板升级**：原生 Objective-C 120Hz 触控穿透、真实左右键（支持单手/双手左键拖拽与连击）、指针加速度与多屏边界钳位、5 档灵敏度预设（`0.6×`～`1.75×`）。
-- **智能窗口层级与顶栏重构**：
-  - 点击页面非输入框自动降层退到当前窗口下方（不挡内容），用触摸板点击页面时保持置顶，点击输入框自动跳回最上层（若在仅触摸板态则自动展开键盘+触摸板），悬浮模式亦支持自动避让输入框；
-  - 顶栏改为「模式下拉菜单 + 触摸板下拉菜单 + 快捷设置齿轮按钮 + 锁定 + 长按休眠 + 悬浮球 + 收起」；支持 56×56 吸附悬浮球与更大尺寸缩放角；
-  - 后台异步扫描实体键盘并适配 `sm8750-keyboard`（v0.17.0）。
-- **图标化工具栏、触控编辑面板与颜文字/Emoji**：九键空闲栏改为不截断图标工具栏；编辑面板支持方向十字键 + 「选字模式」+ 行首/行尾/前删 + 高频剪贴编辑；内置分类颜文字、常用 Emoji 与持久化「最近使用」，支持触屏上下滑动。
+- **纯原生单进程 120Hz 架构（零 WebKit）**：`NativeKeyboardView` + `NSVisualEffectView` 硬件毛玻璃 + SF Symbols 原生绘制，单进程私有内存仅 **~30 MB**，待机 `0.0% CPU / 0 定时唤醒`，按键零跨进程 IPC 延迟，冷启动瞬开。
+- **原生 Rime + 雾凇拼音九键引擎（含 `melt_eng` 中英混输）**：内嵌 ARM64 `librime 1.19.0` 与 `iDvel/rime-ice`（`t9` + `melt_eng`），支持整句智能联想、九键直接混输常用英文词（如 `622` → `Mac`）、词频自动学习（`rime_ice.userdb`）、长按候选词删除误学词频（`delete_candidate`）、自定义短语（`~/Library/Application Support/NotAKeyboard/rime/custom_phrase_t9.txt`），以及懒加载与 58 MB 词库软链接复用。
+- **主流九宫格全套手势**：
+  - 左侧可上下滑动栏（空闲滑出 15 个高频中文标点，拼写态直接滑选全部音节）；
+  - 九键 **上滑秒输数字**、**长按划选数字与大小写字母**（如长按 `3` 选 `3 d e f D E F`）、`⌫` **左滑清空拼音**、空闲态盘活 `重输` 键为高频标点；
+  - **空格键左右滑挪光标**、快打边缘防吞键容错、成对符号（`（）“”《》【】`）自动居中光标。
+- **专业触摸板、编辑面板与颜文字**：原生 120Hz 触摸板与真实左右键拖拽/多连击/5 档灵敏度；图标化工具栏、专业触控编辑面板（方向十字键 + 选字模式 + 行首/行尾/前删）、分类颜文字与 Emoji 面板；深浅色主题跟随 macOS 自动切换；顶栏模式/触摸板下拉菜单 + 设置入口 + 56×56 吸附悬浮球；点击非输入框自动退到窗口下一层、点输入框自动跳回最上层。
 
 ---
 

@@ -22,10 +22,8 @@ fi
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/rime" "$app/Contents/Frameworks"
 
-for f in Resources/*; do
-  base="$(basename "$f")"
-  if [ "$base" = "lex.js" ]; then continue; fi
-  cp "$f" "$app/Contents/Resources/"
+for f in Resources/AppIcon.icns Resources/ThirdParty.txt; do
+  if [ -f "$f" ]; then cp "$f" "$app/Contents/Resources/"; fi
 done
 cp Info.plist "$app/Contents/"
 
@@ -39,9 +37,9 @@ install_name_tool -id "@rpath/librime.1.dylib" "$app/Contents/Frameworks/librime
 
 bin="$app/Contents/MacOS/NotAKeyboard"
 cc=(xcrun clang -arch arm64 -mmacosx-version-min=14.0)
-"${cc[@]}" -fobjc-arc -fblocks -O2 -I. -I"$rime_inc" main.m RimeBridge.m \
+"${cc[@]}" -fobjc-arc -fblocks -O2 -I. -I"$rime_inc" main.m RimeBridge.m KeyboardData.m NativeKeyboardView.m \
   "$app/Contents/Frameworks/librime.1.dylib" -Wl,-rpath,@executable_path/../Frameworks \
-  -framework Cocoa -framework WebKit -framework ApplicationServices -framework Carbon -framework IOKit -framework ServiceManagement \
+  -framework Cocoa -framework QuartzCore -framework ApplicationServices -framework Carbon -framework IOKit -framework ServiceManagement \
   -o "$bin"
 
 codesign --force --sign - "$app/Contents/Frameworks/librime.1.dylib"
