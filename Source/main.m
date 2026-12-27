@@ -14,6 +14,7 @@ static NSRect NSConstrainRect(NSRect r,NSRect f){r.size.width=MIN(r.size.width,f
 #define AFTER(t,...) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((t)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{__VA_ARGS__;})
 static void openURL(NSString*s){[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:s]];}
 #import "RightButton.h"
+#import "PadClient.h"
 static BOOL pressDictation(void);
 static NSDictionary *codes;
 static void key(NSString*k,NSArray*m,BOOL text){
@@ -225,6 +226,7 @@ static BOOL hardware(void){
 -(BOOL)canBecomeMainWindow{return NO;}
 @end
 @interface Surface:NSView
+@property(copy) void (^flushFrame)(void);
 @property(copy) void (^input)(NSInteger,NSString*,NSPoint);
 @end
 @interface Fingers:NSGestureRecognizer @end
@@ -232,6 +234,7 @@ static BOOL hardware(void){
 -(void)handle:(NSEvent*)e phase:(NSTouchPhase)p name:(NSString*)n{
  Surface *s=(Surface*)self.view;
  for(NSTouch *t in [e touchesMatchingPhase:p inView:s])s.input([t.identity hash]&0xffffffff,n,[t locationInView:s]);
+ if(s.flushFrame)s.flushFrame();
  if(p==NSTouchPhaseBegan&&self.state==NSGestureRecognizerStatePossible)self.state=NSGestureRecognizerStateBegan;
  if(p==NSTouchPhaseCancelled||![e touchesMatchingPhase:NSTouchPhaseTouching inView:s].count){
   s.input(-2,@"reset",NSZeroPoint);
@@ -265,6 +268,7 @@ static BOOL hardware(void){
  io_object_t coverNotif;
  NSDictionary *lastCfg;
  AXObserverRef obs;pid_t observed; double lastTap,focusTime;NSPoint tapPoint;BOOL directTap;
+ PadClient *mt; BOOL nativeSequence; NSPoint lastPadPoint; double lastPadDown;
  pid_t menuPID;
  CFMachPortRef padGuard;
  BOOL guardingPress;
@@ -279,7 +283,7 @@ static BOOL hardware(void){
 -(void)updateHealth{
  BOOL trust=AXIsProcessTrusted();
  if(trust!=lastTrust){lastTrust=trust;if(trust&&ON(closeOther))[self syncOther:YES];[self watchEditor];if(prefs.visible)[self settings:nil];}
- NSString *state=[NSString stringWithFormat:@"B19-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
+ NSString *state=[NSString stringWithFormat:@"B20-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
  if(![[D stringForKey:@"health"] isEqual:state])[D setObject:state forKey:@"health"];
 }
 -(BOOL)isDarkAppearance{
@@ -316,7 +320,7 @@ static BOOL hardware(void){
 }
 -(NSString*)ballKey{return [[self slot] stringByAppendingString:@"BallPos"];}
 -(void)place{
- if(fingers.count||leftBtnDown)[self releasePad];
+ if(fingers.count||leftBtnDown||nativeSequence)[self releasePad];
  NSRect f=NSScreen.screens.firstObject.visibleFrame;
  portrait=f.size.height>f.size.width;
  if(minimized){
@@ -426,7 +430,7 @@ static BOOL hardware(void){
 }
 -(void)applicationWillTerminate:(NSNotification*)n{
  if(padGuard){CFMachPortInvalidate(padGuard);CFRelease(padGuard);padGuard=NULL;}
- closeRightDevice();[self releasePad];[self syncOther:NO];[rime shutdown];
+ [mt stop];closeRightDevice();[self releasePad];[self syncOther:NO];[rime shutdown];
  if(hidMgr){IOHIDManagerClose(hidMgr,kIOHIDOptionsTypeNone);CFRelease(hidMgr);hidMgr=NULL;}
  if(coverNotif){IOObjectRelease(coverNotif);coverNotif=0;}
  if(ioPort){IONotificationPortDestroy(ioPort);ioPort=NULL;}
@@ -669,11 +673,17 @@ static CGEventRef guardPad(CGEventTapProxy proxy,CGEventType type,CGEventRef e,v
   return e;
  }
  if(CGEventGetIntegerValueField(e,kCGEventSourceUserData)==0x4e414b)return e;
- if(!a->guardingPress && (type!=kCGEventLeftMouseDown||![a sameContext]))return e;
+ if(!a->guardingPress && type!=kCGEventLeftMouseDown)return e;
+ if(!a->guardingPress && !a->contextPending && !a->mt.ready)return e;
  CGPoint q=CGEventGetLocation(e);
  NSRect f=a->panel.frame;
  NSPoint pt=NSMakePoint(q.x-f.origin.x,NSMaxY(f)-NSMaxY(NSScreen.screens.firstObject.frame)+q.y);
  if(type==kCGEventLeftMouseDown){
+  if(![a sameContext]){
+   // Only filter a companion click coincident with an actual pad contact.
+   if(!a->mt.ready||!a->panel.visible||a->sessionLocked||NSProcessInfo.processInfo.systemUptime-a->lastPadDown>.10||
+       hypot(pt.x-a->lastPadPoint.x,pt.y-a->lastPadPoint.y)>6)return e;
+  }
   if(!NSPointInRect(pt,a->padRect)&&!NSPointInRect(pt,a->padLeftRect))return e;
   a->guardingPress=YES;
  }
@@ -686,7 +696,7 @@ static CGEventRef guardPad(CGEventTapProxy proxy,CGEventType type,CGEventRef e,v
  });
  return NULL;
 }
--(void)beginContext:(CGPoint)pos{
+-(void)installPadGuard{
  if(!padGuard&&AXIsProcessTrusted()){
   CGEventMask mask=CGEventMaskBit(kCGEventLeftMouseDown)|CGEventMaskBit(kCGEventLeftMouseDragged)|CGEventMaskBit(kCGEventLeftMouseUp);
   padGuard=CGEventTapCreate(kCGSessionEventTap,kCGHeadInsertEventTap,kCGEventTapOptionDefault,mask,guardPad,(__bridge void*)self);
@@ -695,6 +705,9 @@ static CGEventRef guardPad(CGEventTapProxy proxy,CGEventType type,CGEventRef e,v
    CFRunLoopAddSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);CFRelease(source);
   }
  }
+}
+-(void)beginContext:(CGPoint)pos{
+ [self installPadGuard];
  menuPID=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
  contextPos=pos;contextTime=padTime;contextPending=YES;
  if(!sendRightClick()){pointer(kCGEventRightMouseDown,pos);pointer(kCGEventRightMouseUp,pos);}
@@ -708,6 +721,10 @@ static CGEventRef guardPad(CGEventTapProxy proxy,CGEventType type,CGEventRef e,v
  if(!itemAtCursor||[attr((__bridge AXUIElementRef)itemAtCursor,@"AXEnabled") isEqual:@NO]){
   lastGesture=@"未命中原生菜单项，取消点按";return;
  }
+ if(AXUIElementPerformAction((__bridge AXUIElementRef)itemAtCursor,kAXPressAction)==kAXErrorSuccess){
+  lastGesture=@"原生菜单项已选中";return;
+ }
+ if(!menuAt(contextPos,menuPID,YES))return;
  pointerClick(kCGEventLeftMouseDown,contextPos,1);
  pointerClick(kCGEventLeftMouseUp,contextPos,1);
  lastGesture=@"点按原生菜单项";
@@ -719,6 +736,7 @@ static CGEventRef guardPad(CGEventTapProxy proxy,CGEventType type,CGEventRef e,v
  return clickCount;
 }
 -(void)releasePad{
+ [mt releaseContacts];nativeSequence=NO;
  if(dragging)pointerClick(kCGEventLeftMouseUp,dragPos,1);
  if(leftBtnDown)pointerClick(kCGEventLeftMouseUp,dragPos,MAX(1,clickCount));
  dragging=NO;leftBtnDown=NO;leftBtnTouchId=nil;leftBtnTravel=0;peak=0;[fingers removeAllObjects];[nativeRole removeAllObjects];
@@ -814,7 +832,20 @@ static double padScaleForLevel(NSInteger lv){
 }
 -(void)padTouchId:(NSNumber*)i phase:(NSString*)phase point:(NSPoint)now{
  padTime=NSProcessInfo.processInfo.systemUptime;clickSerial++;
- if(contextPending&&![self sameContext]){contextPending=NO;[self releasePad];return;}
+ if(!fingers.count&&[phase isEqual:@"down"]){
+  if(contextPending&&![self sameContext])contextPending=NO;
+  nativeSequence=mt.ready&&i.longLongValue>=0&&!leftBtnDown&&!contextPending;
+ }
+ if(nativeSequence){
+  if([phase isEqual:@"down"]){lastPadDown=padTime;lastPadPoint=now;[self installPadGuard];fingers[i]=[NSValue valueWithPoint:now];}
+  if([phase isEqual:@"up"]||[phase isEqual:@"cancel"])[fingers removeObjectForKey:i];
+  maxTouches=MAX(maxTouches,fingers.count);
+  [mt contact:i phase:phase point:now bounds:padRect];
+  lastGesture=[NSString stringWithFormat:@"原生触点 %lu",(unsigned long)fingers.count];
+  if(!fingers.count)nativeSequence=NO;
+  return;
+ }
+ if(contextPending&&![self sameContext]){contextPending=NO;[self releasePad];if(![phase isEqual:@"down"])return;}
  if([phase isEqual:@"cancel"]){contextPending=NO;[self releasePad];return;}
  if([phase isEqual:@"down"]){
   if(!fingers.count){recent=padTime;travel=0;peak=0;}
@@ -826,7 +857,7 @@ static double padScaleForLevel(NSInteger lv){
  if(!fingers[i])return;
  if([phase isEqual:@"up"]){
   [fingers removeObjectForKey:i];
-  if(dragging&&fingers.count<3){pointerClick(kCGEventLeftMouseUp,dragPos,1);dragging=NO;}
+  if(dragging&&!fingers.count){pointerClick(kCGEventLeftMouseUp,dragPos,1);dragging=NO;}
   if(!fingers.count&&!leftBtnDown&&travel<15&&padTime-recent<.42){
    BOOL right=peak==2&&preference(@"TrackpadRightClick",preference(@"com.apple.trackpad.enableSecondaryClick",YES));
    if(contextPending&&peak==1){
@@ -956,6 +987,11 @@ static double padScaleForLevel(NSInteger lv){
 }
 -(void)change:(id)s{
  NSString*k=[s isKindOfClass:NSMenuItem.class]?[s representedObject]:[s identifier];
+ if([k isEqual:@"nativeMT"]){
+  [self releasePad];contextPending=NO;
+  BOOL disable=!ON(disableMT);[D setBool:disable forKey:@"disableMT"];
+  if(disable)[mt stop];else [mt start];return;
+ }
  if([k isEqual:@"floatPad"]||[k isEqual:@"padOnly"]){
   [self releasePad];
   if(mode<4)[D setInteger:mode==3?5:4 forKey:[self slot]];
@@ -984,11 +1020,14 @@ static double padScaleForLevel(NSInteger lv){
  void (^add)(NSString*,SEL,NSString*,BOOL)=^(NSString*t,SEL a,NSString*k,BOOL on){
   NSMenuItem*j=[m addItemWithTitle:t action:a keyEquivalent:@""];j.target=self;j.representedObject=k;j.state=on;
  };
- [m addItemWithTitle:[NSString stringWithFormat:@"Native 19 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
+ [m addItemWithTitle:[NSString stringWithFormat:@"Native 20 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
  add(panel.visible&&!minimized&&!behind?@"隐藏键盘":@"显示键盘",@selector(toggle:),nil,NO);
  add(minimized?@"从悬浮球展开":@"缩成悬浮球",@selector(toggleBall:),nil,minimized);
  [m addItemWithTitle:[@"右键 · " stringByAppendingString:rightStatus?:@"CGEvent"] action:nil keyEquivalent:@""];
  add(@"登录窗口 · 系统辅助功能键盘设置…",@selector(loginKeyboard:),nil,NO);
+ add(@"实验性 HID 多点触控板",@selector(change:),@"nativeMT",!ON(disableMT));
+ NSString *mtInfo=@{@"native":@"已绑定系统多点驱动",@"starting":@"协商中",@"denied":@"未创建设备",@"unbound":@"未确认驱动绑定",@"noFeatures":@"未收到特性请求",@"off":@"已关闭"}[mt.status?:@""]?:mt.status;
+ [m addItemWithTitle:[NSString stringWithFormat:@"触控板 · %@ · %@",mtInfo,mt.ready?@"原生":@"兼容"] action:nil keyEquivalent:@""];
  add(@"锁定键盘",@selector(pin:),nil,locked);
  [m addItemWithTitle:[NSString stringWithFormat:@"输入检测 · %@   /   %@",lastHit?:@"等待点按",lastGesture?:@"等待手势"] action:nil keyEquivalent:@""];
  [m addItemWithTitle:[NSString stringWithFormat:@"触摸板最多检测到 %lu 指 · 三指拖移%@ · 双指辅助点按%@",(unsigned long)maxTouches,preference(@"TrackpadThreeFingerDrag",NO)?@"开":@"关",preference(@"TrackpadRightClick",preference(@"com.apple.trackpad.enableSecondaryClick",NO))?@"开":@"关"] action:nil keyEquivalent:@""];
@@ -1049,7 +1088,7 @@ static double padScaleForLevel(NSInteger lv){
  if(!about){
   about=[self window:@"关于 NotAKeyboard" width:520 height:468];
   NSImageView*i=[NSImageView imageViewWithImage:NSApp.applicationIconImage];i.frame=NSMakeRect(180,312,160,150);[about.contentView addSubview:i];
-  NSArray*lines=@[@"NotAKeyboard",@"版本 V0.2",@"为平板上的 macOS 设计的触控键盘。",@"支持全键盘与九宫格拼音，可分离、悬浮。",@"用分离键盘中央的触摸板控制指针，",@"长按睡眠键 1 秒即可让 Mac 睡眠。",@"@Vam-lzy"];
+  NSArray*lines=@[@"NotAKeyboard",@"版本 V0.2",@"为平板上的 macOS 设计的触控键盘。",@"支持全键盘与九宫格拼音，可分离、悬浮。",@"用分离键盘中央的触摸板控制指针，",@"长按睡眠键 1.5 秒即可让 Mac 睡眠。",@"@Vam-lzy"];
   int y[]={266,233,188,157,126,95,50};
   for(int j=0;j<7;j++){NSTextField*l=[NSTextField labelWithString:lines[j]];l.alignment=NSTextAlignmentCenter;l.font=j?[NSFont systemFontOfSize:17]:[NSFont boldSystemFontOfSize:33];l.frame=NSMakeRect(5,y[j],510,j?26:43);[about.contentView addSubview:l];}
   NSButton *link=[NSButton buttonWithTitle:@"https://github.com/Vam-lzy  ↗" target:self action:@selector(link:)];link.bordered=NO;link.contentTintColor=NSColor.linkColor;link.frame=NSMakeRect(70,14,380,32);[about.contentView addSubview:link];
@@ -1107,8 +1146,8 @@ static double padScaleForLevel(NSInteger lv){
  NSTextField*msg=[NSTextField labelWithString:AXIsProcessTrusted()?@"辅助功能已授权":@"请在系统设置中允许辅助功能，然后退出并重新打开应用。"];msg.frame=NSMakeRect(25,18,575,24);[v addSubview:msg];
  [NSApp activateIgnoringOtherApps:YES];[prefs makeKeyAndOrderFront:nil];
 }
--(void)secure:(NSNotification*)n{sessionLocked=YES;guardingPress=NO;closeRightDevice();[kbView cancelAllTouches];[self watchEditor];[self hide];}
--(void)awake:(NSNotification*)n{sessionLocked=NO;startRightDevice();if(ON(closeOther))[self syncOther:YES];[self watchEditor];[self checkHardware];}
+-(void)secure:(NSNotification*)n{sessionLocked=YES;[mt stop];guardingPress=NO;closeRightDevice();[kbView cancelAllTouches];[self watchEditor];[self hide];}
+-(void)awake:(NSNotification*)n{sessionLocked=NO;if(!ON(disableMT))[mt start];startRightDevice();if(ON(closeOther))[self syncOther:YES];[self watchEditor];[self checkHardware];}
 -(void)applicationDidFinishLaunching:(NSNotification*)note{
  [D registerDefaults:@{@"avoid":@YES,@"fn":@YES,@"alpha":@1,@"L":@1,@"P":@1,@"padSpeed":@2,@"glassBlur":@82,@"glassClear":@65}];
  fingers=[NSMutableDictionary new];
@@ -1133,6 +1172,7 @@ static double padScaleForLevel(NSInteger lv){
  Surface *surface=[[Surface alloc]initWithFrame:panel.contentView.bounds];padSurface=surface;surface.autoresizingMask=kbView.autoresizingMask;
  Fingers *g=[[Fingers alloc]initWithTarget:nil action:nil];g.allowedTouchTypes=NSTouchTypeMaskDirect;g.delaysPrimaryMouseButtonEvents=YES;[surface addGestureRecognizer:g];[panel.contentView addSubview:surface];
  __weak App*weak=self;
+ surface.flushFrame=^{App *a=weak;if(a)[a->mt flush];};
  surface.input=^(NSInteger i,NSString*p,NSPoint n){
   App*a=weak;if(!a)return;
   double now=NSProcessInfo.processInfo.systemUptime;
@@ -1235,7 +1275,7 @@ static double padScaleForLevel(NSInteger lv){
    }
   }
   [a->kbView handleTouchId:i phase:p point:n];};
- ready=YES;startRightDevice();
+ ready=YES;startRightDevice();mt=[PadClient new];if(!ON(disableMT))[mt start];else [mt stop];
  item=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];item.button.image=[NSImage imageWithSystemSymbolName:@"keyboard" accessibilityDescription:@"NotAKeyboard"];item.button.target=self;item.button.action=@selector(status:);[item.button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];item.button.toolTip=@"点按显示或收起，右键打开设置";
  [item.button addGestureRecognizer:[[NSPressGestureRecognizer alloc]initWithTarget:self action:@selector(longPress:)]];
  NSMenu*bar=[NSMenu new];NSMenuItem*top=[NSMenuItem new];[bar addItem:top];NSMenu*sub=[NSMenu new];top.submenu=sub;[sub addItemWithTitle:@"关于 NotAKeyboard" action:@selector(about:) keyEquivalent:@""].target=self;[sub addItemWithTitle:@"设置…" action:@selector(settings:) keyEquivalent:@","].target=self;[sub addItemWithTitle:@"退出 NotAKeyboard" action:@selector(quit:) keyEquivalent:@"q"].target=self;NSApp.mainMenu=bar;

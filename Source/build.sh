@@ -45,4 +45,7 @@ cc=(xcrun clang -arch arm64 -mmacosx-version-min=14.0)
   -o "$bin"
 
 codesign --force --sign - "$app/Contents/Frameworks/librime.1.dylib"
+xcrun clang++ -arch arm64 -mmacosx-version-min=14.0 -std=c++17 -fobjc-arc -fblocks -O2 MT20/Bridge.mm -framework Foundation -framework IOKit -o "$app/Contents/MacOS/NAKTrackpad"
+cp -R MT20 "$app/Contents/Resources/"
+codesign --force --sign - "$app/Contents/MacOS/NAKTrackpad"
 codesign --force --deep --sign - "$app"
