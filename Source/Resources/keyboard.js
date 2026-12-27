@@ -25,14 +25,14 @@ const t9Long={
  t9:['9','w','x','y','z','W','X','Y','Z']
 }
 const modKeys=['command','control','option','⇧','fn','⇪']
-let rime={active:false,prefix:'',pending:'',raw:'',syllables:[],candidates:[]}
+let rime={active:false,prefix:'',pending:'',raw:'',syllables:[],candidates:[],hasMore:false}
 let expanded=false,historyPages=[],pageEnd=0,sylStart=0,openMenu='',editSelecting=false,kaoCat='全部'
 let recentSyms=[]
-try{const saved=JSON.parse(localStorage.getItem('nak_recent_syms')||'[]');if(Array.isArray(saved))recentSyms=saved.slice(0,36)}catch(_){}
+function setRecent(list){if(Array.isArray(list))recentSyms=list.slice(0,36)}
 function rememberSym(s){
  if(!s)return
  recentSyms=[s,...recentSyms.filter(x=>x!==s)].slice(0,36)
- try{localStorage.setItem('nak_recent_syms',JSON.stringify(recentSyms))}catch(_){}
+ send('recentSyms',{list:recentSyms})
 }
 const ICONS={
  smile:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4 4 0 007 0"/><circle cx="9" cy="10" r=".9" fill="currentColor"/><circle cx="15" cy="10" r=".9" fill="currentColor"/></svg>',
@@ -103,16 +103,18 @@ function paint(){
 function resetPage(){expanded=false;offset=sylStart=0;historyPages=[]}
 function rimeState(s){
  if(!s)return
+ const keep=!!s.keepPage
  rime={
   active:!!s.active,
   prefix:s.prefix||'',
   pending:s.pending||'',
   raw:s.raw||'',
   syllables:Array.isArray(s.syllables)?s.syllables:[],
-  candidates:Array.isArray(s.candidates)?s.candidates:[]
+  candidates:Array.isArray(s.candidates)?s.candidates:[],
+  hasMore:!!s.hasMore
  }
  choices=rime.candidates
- offset=0;sylStart=0;historyPages=[]
+ if(!keep){offset=0;sylStart=0;historyPages=[]}
  if(!rime.active)expanded=false
  candidates()
  renderSidebar()
@@ -542,8 +544,19 @@ function tap(k){
   candidates();renderSidebar();return
  }
  if(k==='重输'){send('rime',{op:'clear'});return}
- if(k==='expand'){expanded=!expanded;offset=0;historyPages=[];candidates();return}
- if(k==='next'){if(pageEnd<choices.length){historyPages.push(offset);offset=pageEnd;candidates()}return}
+ if(k==='expand'){
+  expanded=!expanded;offset=0;historyPages=[]
+  if(expanded&&rime.hasMore)send('rime',{op:'more'})
+  candidates();return
+ }
+ if(k==='next'){
+  if(pageEnd<choices.length){
+   historyPages.push(offset);offset=pageEnd
+   if(rime.hasMore&&choices.length-offset<14)send('rime',{op:'more'})
+   candidates()
+  }
+  return
+ }
  if(k==='prev'){offset=historyPages.pop()||0;candidates();return}
  if(k.startsWith('pick'))return pick(+k.slice(4))
  if(rime.active&&k==='⌫'){send('rime',{op:'backspace'});return}

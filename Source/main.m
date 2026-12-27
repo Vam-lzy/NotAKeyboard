@@ -194,6 +194,11 @@ static BOOL hardware(void){
  NSUInteger hwTick;
  RimeBridge *rime;
  dispatch_queue_t ioQueue;
+ IOHIDManagerRef hidMgr;
+ IONotificationPortRef ioPort;
+ io_object_t coverNotif;
+ NSString *lastCfgJson;
+ double jsMoveTime; NSPoint jsMovePt;
  AXObserverRef obs;pid_t observed; double lastTap,focusTime;NSPoint tapPoint;BOOL directTap;
  Panel *mirror;NSArray *entries;CGRect box;NSUInteger sessionToken;
  NSUInteger menuSerial;pid_t menuPID;id menuWindow;CGPoint anchor,sample;CGRect menuFrame;
@@ -206,11 +211,21 @@ static BOOL hardware(void){
 -(NSString*)slot{return portrait?@"P":@"L";}
 -(NSString*)frameName{return [NSString stringWithFormat:@"%@%ld%@",[self slot],(long)mode,mode<4?@"":ON(padOnly)?@"only":ON(floatPad)?@"plus":@""];}
 -(void)js:(NSString*)s{[web evaluateJavaScript:s completionHandler:nil];}
+-(void)updateHealth{
+ BOOL trust=AXIsProcessTrusted();
+ if(trust!=lastTrust){lastTrust=trust;[self watchEditor];if(prefs.visible)[self settings:nil];}
+ NSString *state=[NSString stringWithFormat:@"B11 ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
+ if(![[D stringForKey:@"health"] isEqual:state])[D setObject:state forKey:@"health"];
+}
 -(void)refresh{
  item.button.contentTintColor=(panel.visible&&!behind)?NSColor.systemBlueColor:nil;
+ [self updateHealth];
  if(!ready)return;
  NSDictionary *cfg=@{@"mode":@(mode),@"top":@(atTop),@"padStyle":@(mode<4?0:ON(padOnly)?2:ON(floatPad)?1:0),@"lock":@(locked),@"fn":@(ON(fn)),@"avoid":@(ON(avoid)),@"sound":@(ON(sound)),@"mini":@(minimized)};
- [self js:[NSString stringWithFormat:@"render(%@)",json(cfg)]];
+ NSString *cfgJson=json(cfg);
+ if([cfgJson isEqual:lastCfgJson])return;
+ lastCfgJson=cfgJson;
+ [self js:[NSString stringWithFormat:@"render(%@)",cfgJson]];
 }
 -(NSString*)ballKey{return [[self slot] stringByAppendingString:@"BallPos"];}
 -(void)place{
@@ -261,6 +276,8 @@ static BOOL hardware(void){
  behind=NO;
  panel.level=NSFloatingWindowLevel+3;
  [panel orderFrontRegardless];
+ item.button.contentTintColor=NSColor.systemBlueColor;
+ [self updateHealth];
 }
 -(void)tuckBehind{
  if(locked||minimized||!panel.visible||behind)return;
@@ -271,7 +288,8 @@ static BOOL hardware(void){
  panel.level=NSNormalWindowLevel;
  [panel orderBack:nil];
  [self js:@"clear()"];
- [self refresh];
+ item.button.contentTintColor=nil;
+ [self updateHealth];
 }
 -(void)enterBall{
  [self releasePad];
@@ -289,7 +307,7 @@ static BOOL hardware(void){
 -(void)screen:(id)n{[self place];}
 -(void)mode:(NSMenuItem*)m{minimized=NO;[rime resetState];[D setBool:NO forKey:@"padOnly"];[D setInteger:m.tag forKey:[self slot]];[self show];}
 -(void)hide{
- sessionToken++;[self dropMirror];menuSerial++;menuWindow=nil;hoverTitle=nil;contextPending=NO;clickSerial++;[self releasePad];[rime resetState];locked=NO;selected=NO;minimized=NO;behind=NO;ballTouchId=nil;panel.level=NSFloatingWindowLevel+3;[panel orderOut:nil];[fingers removeAllObjects];[self js:@"clear();render()"];[self refresh];
+ sessionToken++;[self dropMirror];menuSerial++;menuWindow=nil;hoverTitle=nil;contextPending=NO;clickSerial++;[self releasePad];[rime resetState];locked=NO;selected=NO;minimized=NO;behind=NO;ballTouchId=nil;panel.level=NSFloatingWindowLevel+3;[panel orderOut:nil];[fingers removeAllObjects];[self js:@"clear()"];item.button.contentTintColor=nil;[self updateHealth];
 }
 -(void)show{
  if(sessionLocked)return;
@@ -318,7 +336,12 @@ static BOOL hardware(void){
   [D removeObjectForKey:@"restoreErhai"];
  }
 }
--(void)applicationWillTerminate:(NSNotification*)n{[self releasePad];[self syncOther:NO];[rime shutdown];}
+-(void)applicationWillTerminate:(NSNotification*)n{
+ [self releasePad];[self syncOther:NO];[rime shutdown];
+ if(hidMgr){IOHIDManagerClose(hidMgr,kIOHIDOptionsTypeNone);CFRelease(hidMgr);hidMgr=NULL;}
+ if(coverNotif){IOObjectRelease(coverNotif);coverNotif=0;}
+ if(ioPort){IONotificationPortDestroy(ioPort);ioPort=NULL;}
+}
 -(void)toggle:(id)sender{
  double now=NSProcessInfo.processInfo.systemUptime;
  if(now-manualTime<.32)return;
@@ -394,12 +417,38 @@ static void changedFocus(AXObserverRef observer,AXUIElementRef e,CFStringRef nam
  AFTER(.28,if(token==self->clickSerial&&self->probeToken==token)[self outside:p touch:touch final:(self->panel.visible&&!self->behind)]);
  AFTER(.65,if(token==self->clickSerial&&self->probeToken==token)[self outside:p touch:touch final:YES]);
 }
+static void hidChanged(void *ctx,IOReturn r,void *sender,IOHIDDeviceRef dev){
+ App *a=(__bridge App*)ctx;if(!a)return;
+ AFTER(.15,[a checkHardware]);
+}
+static void coverInterest(void *ctx,io_service_t service,natural_t msgType,void *msgArg){
+ App *a=(__bridge App*)ctx;if(!a)return;
+ AFTER(.1,[a checkHardware]);
+}
+-(void)setupHardwareWatch{
+ hidMgr=IOHIDManagerCreate(kCFAllocatorDefault,kIOHIDOptionsTypeNone);
+ if(hidMgr){
+  NSDictionary *match=@{@kIOHIDDeviceUsagePageKey:@1,@kIOHIDDeviceUsageKey:@6};
+  IOHIDManagerSetDeviceMatching(hidMgr,(__bridge CFDictionaryRef)match);
+  IOHIDManagerRegisterDeviceMatchingCallback(hidMgr,hidChanged,(__bridge void*)self);
+  IOHIDManagerRegisterDeviceRemovalCallback(hidMgr,hidChanged,(__bridge void*)self);
+  IOHIDManagerScheduleWithRunLoop(hidMgr,CFRunLoopGetMain(),kCFRunLoopCommonModes);
+  IOHIDManagerOpen(hidMgr,kIOHIDOptionsTypeNone);
+ }
+ ioPort=IONotificationPortCreate(kIOMainPortDefault);
+ if(ioPort){
+  CFRunLoopAddSource(CFRunLoopGetMain(),IONotificationPortGetRunLoopSource(ioPort),kCFRunLoopCommonModes);
+  io_service_t svc=IOServiceGetMatchingService(0,IOServiceNameMatching("sm8750-keyboard"));
+  if(!svc)svc=IOServiceGetMatchingService(0,IOServiceMatching("ErhaiKeyboard"));
+  if(svc){
+   IOServiceAddInterestNotification(ioPort,svc,kIOGeneralInterest,coverInterest,(__bridge void*)self,&coverNotif);
+   IOObjectRelease(svc);
+  }
+ }
+}
 -(void)checkHardware{
- BOOL trust=AXIsProcessTrusted();
- if(trust!=lastTrust){lastTrust=trust;[self watchEditor];if(prefs.visible)[self settings:nil];}
- NSString *state=[NSString stringWithFormat:@"B11 ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
- if(![[D stringForKey:@"health"] isEqual:state])[D setObject:state forKey:@"health"];
- if(++hwTick%2!=0||hwBusy||nativeRole.count||fingers.count||leftBtnDown||dragging)return;
+ [self updateHealth];
+ if(hwBusy||nativeRole.count||fingers.count||leftBtnDown||dragging)return;
  hwBusy=YES;
  __weak App *weak=self;
  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
@@ -430,9 +479,12 @@ static void changedFocus(AXObserverRef observer,AXUIElementRef e,CFStringRef nam
    App *a=weak;if(!a)return;
    a->hwBusy=NO;
    sourceKind=kind;
-   if(found==a->physical)return;
+   BOOL changed=(found!=a->physical);
    a->physical=found;
+   [a updateHealth];
+   if(!changed)return;
    if(found&&!a->ignorePhysical)[a hide];
+   if(!found&&ON(closeOther))[a syncOther:YES];
    if(a->prefs.visible)[a settings:nil];
   });
  });
@@ -849,7 +901,16 @@ static CGRect parseRectDict(id d){
 -(void)userContentController:(WKUserContentController*)u didReceiveScriptMessage:(WKScriptMessage*)message{
  if(!message.frameInfo.mainFrame||![message.body isKindOfClass:NSDictionary.class])return;
  NSDictionary *b=message.body;NSString *t=b[@"type"];
- if([t isEqual:@"ready"]){ready=YES;[self refresh];return;}
+ if([t isEqual:@"ready"]){
+  ready=YES;lastCfgJson=nil;
+  NSArray *rec=[D arrayForKey:@"recentSyms"];
+  if(rec.count)[self js:[NSString stringWithFormat:@"setRecent(%@)",json(rec)]];
+  [self refresh];[self syncOther:ON(closeOther)];return;
+ }
+ if([t isEqual:@"recentSyms"]){
+  if([b[@"list"] isKindOfClass:NSArray.class])[D setObject:b[@"list"] forKey:@"recentSyms"];
+  return;
+ }
  if([t isEqual:@"rime"]){
   if(!rime)return;
   NSString *op=b[@"op"];
@@ -1052,7 +1113,10 @@ static CGRect parseRectDict(id d){
  panel=[[Panel alloc]initWithContentRect:NSMakeRect(0,0,920,400) styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
  panel.backgroundColor=NSColor.clearColor;panel.opaque=NO;panel.hidesOnDeactivate=NO;panel.level=NSFloatingWindowLevel+3;panel.alphaValue=[D doubleForKey:@"alpha"];
  panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary|NSWindowCollectionBehaviorStationary;
- WKWebViewConfiguration*c=[WKWebViewConfiguration new];[c.userContentController addScriptMessageHandler:self name:@"native"];
+ WKWebViewConfiguration*c=[WKWebViewConfiguration new];
+ c.websiteDataStore=[WKWebsiteDataStore nonPersistentDataStore];
+ c.suppressesIncrementalRendering=YES;
+ [c.userContentController addScriptMessageHandler:self name:@"native"];
  web=[[WKWebView alloc]initWithFrame:panel.contentView.bounds configuration:c];web.navigationDelegate=self;web.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;web.underPageBackgroundColor=NSColor.clearColor;[panel.contentView addSubview:web];
  Surface *surface=[[Surface alloc]initWithFrame:panel.contentView.bounds];surface.autoresizingMask=web.autoresizingMask;
  Fingers *g=[[Fingers alloc]initWithTarget:nil action:nil];g.allowedTouchTypes=NSTouchTypeMaskDirect;g.delaysPrimaryMouseButtonEvents=YES;[surface addGestureRecognizer:g];[panel.contentView addSubview:surface];
@@ -1157,6 +1221,12 @@ static CGRect parseRectDict(id d){
     }
    }
   }
+  if([p isEqual:@"move"]){
+   if(now-a->jsMoveTime<.016&&hypot(n.x-a->jsMovePt.x,n.y-a->jsMovePt.y)<1.5)return;
+   a->jsMoveTime=now;a->jsMovePt=n;
+  }else if([p isEqual:@"down"]||[p isEqual:@"up"]||[p isEqual:@"cancel"]){
+   a->jsMoveTime=0;
+  }
   [weak js:[NSString stringWithFormat:@"touch(%ld,'%@',%f,%f,performance.now())",(long)i,p,n.x,n.y]];};
  NSURL*r=NSBundle.mainBundle.resourceURL;[web loadFileURL:[r URLByAppendingPathComponent:@"index.html"] allowingReadAccessToURL:r];
  item=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];item.button.image=[NSImage imageWithSystemSymbolName:@"keyboard" accessibilityDescription:@"NotAKeyboard"];item.button.target=self;item.button.action=@selector(status:);[item.button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];item.button.toolTip=@"点按显示或收起，右键打开设置";
@@ -1165,6 +1235,7 @@ static CGRect parseRectDict(id d){
  [self place];physical=hardware();
  [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidActivateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*n){
   App *a=weak;if(!a)return;
+  [a updateHealth];
   [a watchEditor];
   NSRunningApplication *app=n.userInfo[NSWorkspaceApplicationKey];
   if(!app||app.processIdentifier==getpid())return;
@@ -1179,8 +1250,9 @@ static CGRect parseRectDict(id d){
  }];
  [self watchEditor];
  lastTrust=AXIsProcessTrusted();
+ [self updateHealth];
  [self syncOther:ON(closeOther)];
- [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer*t){[weak checkHardware];[weak syncOther:ON(closeOther)];}];
+ [self setupHardwareWatch];
  [NSDistributedNotificationCenter.defaultCenter addObserverForName:(__bridge NSString*)kTISNotifySelectedKeyboardInputSourceChanged object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if(ON(closeOther))[weak syncOther:YES];}];
  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(screen:) name:NSApplicationDidChangeScreenParametersNotification object:nil];
  [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(secure:) name:@"com.apple.screenIsLocked" object:nil];

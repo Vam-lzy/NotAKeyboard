@@ -140,11 +140,33 @@ static NSString *digitsOnly(NSString *s) {
 - (void)seedPrebuiltArtifactsIfNeeded {
     NSString *srcBuild = [_sharedDir stringByAppendingPathComponent:@"build"];
     NSString *dstBuild = [_userDir stringByAppendingPathComponent:@"build"];
-    NSString *marker = [dstBuild stringByAppendingPathComponent:@"t9.prism.bin"];
     NSFileManager *fm = NSFileManager.defaultManager;
-    if (![fm fileExistsAtPath:marker] && [fm fileExistsAtPath:srcBuild]) {
-        [fm removeItemAtPath:dstBuild error:nil];
-        [fm copyItemAtPath:srcBuild toPath:dstBuild error:nil];
+    if (![fm fileExistsAtPath:srcBuild]) return;
+    [fm createDirectoryAtPath:dstBuild withIntermediateDirectories:YES attributes:nil error:nil];
+
+    NSString *marker = [dstBuild stringByAppendingPathComponent:@"t9.prism.bin"];
+    NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:srcBuild error:nil];
+    if (![fm fileExistsAtPath:marker]) {
+        for (NSString *name in files) {
+            NSString *src = [srcBuild stringByAppendingPathComponent:name];
+            NSString *dst = [dstBuild stringByAppendingPathComponent:name];
+            [fm removeItemAtPath:dst error:nil];
+            if ([name isEqual:@"rime_ice.table.bin"]) {
+                [fm createSymbolicLinkAtPath:dst withDestinationPath:src error:nil];
+            } else {
+                [fm copyItemAtPath:src toPath:dst error:nil];
+            }
+        }
+    } else {
+        // Reclaim 58MB duplicate table.bin if previously copied and unchanged in size.
+        NSString *srcTbl = [srcBuild stringByAppendingPathComponent:@"rime_ice.table.bin"];
+        NSString *dstTbl = [dstBuild stringByAppendingPathComponent:@"rime_ice.table.bin"];
+        NSDictionary *da = [fm attributesOfItemAtPath:dstTbl error:nil];
+        NSDictionary *sa = [fm attributesOfItemAtPath:srcTbl error:nil];
+        if (da && sa && ![da[NSFileType] isEqual:NSFileTypeSymbolicLink] && [da[NSFileSize] isEqual:sa[NSFileSize]]) {
+            [fm removeItemAtPath:dstTbl error:nil];
+            [fm createSymbolicLinkAtPath:dstTbl withDestinationPath:srcTbl error:nil];
+        }
     }
 }
 
@@ -159,6 +181,14 @@ static NSString *digitsOnly(NSString *s) {
         if (_sid) {
             _api->destroy_session(_sid);
             _sid = 0;
+        }
+        // Replace any symlinks in user build dir before maintenance writes new artifacts.
+        NSString *dstBuild = [_userDir stringByAppendingPathComponent:@"build"];
+        NSFileManager *fm = NSFileManager.defaultManager;
+        for (NSString *name in [fm contentsOfDirectoryAtPath:dstBuild error:nil]) {
+            NSString *p = [dstBuild stringByAppendingPathComponent:name];
+            NSDictionary *a = [fm attributesOfItemAtPath:p error:nil];
+            if ([a[NSFileType] isEqual:NSFileTypeSymbolicLink]) [fm removeItemAtPath:p error:nil];
         }
         _api->start_maintenance(true);
         _api->join_maintenance_thread();
@@ -202,8 +232,12 @@ static NSString *digitsOnly(NSString *s) {
 }
 
 - (NSDictionary *)snapshotWithCommit:(nullable NSString *)commitText {
+    return [self snapshotWithCommit:commitText limit:28 keepPage:NO];
+}
+
+- (NSDictionary *)snapshotWithCommit:(nullable NSString *)commitText limit:(int)maxCands keepPage:(BOOL)keepPage {
     if (!_ready || !_sid) {
-        return @{@"active": @NO, @"prefix": @"", @"pending": @"", @"syllables": @[], @"candidates": @[], @"commit": commitText ?: @""};
+        return @{@"active": @NO, @"prefix": @"", @"pending": @"", @"syllables": @[], @"candidates": @[], @"hasMore": @NO, @"commit": commitText ?: @""};
     }
 
     NSString *fullCommit = @"";
@@ -259,15 +293,17 @@ static NSString *digitsOnly(NSString *s) {
         digitTail = rest;
     }
 
-    NSMutableArray *cands = [NSMutableArray arrayWithCapacity:64];
+    NSMutableArray *cands = [NSMutableArray arrayWithCapacity:(NSUInteger)maxCands];
     NSMutableArray<NSString *> *syllables = [NSMutableArray arrayWithCapacity:16];
     NSMutableSet<NSString *> *seenSyl = [NSMutableSet set];
+    BOOL hasMore = NO;
 
-    // Gather up to 72 candidates via iterator so pagination & expansion are instant on UI side.
+    // Gather up to maxCands candidates (default 28; expands to 80 on demand).
     RimeCandidateListIterator it;
     if (_api->candidate_list_begin(_sid, &it)) {
         int n = 0;
-        while (_api->candidate_list_next(&it) && n < 72) {
+        while (_api->candidate_list_next(&it)) {
+            if (n >= maxCands) { hasMore = YES; break; }
             NSString *t = it.candidate.text ? [NSString stringWithUTF8String:it.candidate.text] : @"";
             NSString *c = it.candidate.comment ? [NSString stringWithUTF8String:it.candidate.comment] : @"";
             if (t.length > 0) {
@@ -339,7 +375,9 @@ static NSString *digitsOnly(NSString *s) {
         @"pending": displayPending ?: @"",
         @"raw": raw ?: @"",
         @"syllables": syllables,
-        @"candidates": cands
+        @"candidates": cands,
+        @"hasMore": @(hasMore),
+        @"keepPage": @(keepPage)
     };
 }
 
@@ -405,6 +443,10 @@ static NSString *digitsOnly(NSString *s) {
             return [self snapshotWithCommit:c];
         }
         return [self snapshotWithCommit:nil];
+    }
+
+    if ([action isEqual:@"more"]) {
+        return [self snapshotWithCommit:nil limit:80 keepPage:YES];
     }
 
     if ([action isEqual:@"clear"]) {
