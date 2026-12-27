@@ -1,3 +1,4 @@
+#import <IOKit/hidsystem/ev_keymap.h>
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -22,14 +23,19 @@ static void key(NSString*k,NSArray*m,BOOL text){
  if([m containsObject:@"⇧"]^([m containsObject:@"⇪"]&&k.length==1&&[k characterAtIndex:0]>='A'&&[k characterAtIndex:0]<='Z'))flags|=kCGEventFlagMaskShift;
  if(!text&&[k hasPrefix:@"F"]&&k.length>1&&![m containsObject:@"fn"]&&!flags){
   NSInteger n=[[k substringFromIndex:1] integerValue];
-  int media[]={-1,2,3,-1,-1,-1,-1,18,16,17,7,1,0};
+  int media[]={-1,NX_KEYTYPE_BRIGHTNESS_DOWN,NX_KEYTYPE_BRIGHTNESS_UP,-1,-1,-1,-1,18,16,17,7,1,0};
   if(n>0&&n<=12&&media[n]>=0){
    for(int b=0;b<2;b++){int f=b?0xb00:0xa00;
     NSEvent *e=[NSEvent otherEventWithType:NSEventTypeSystemDefined location:NSZeroPoint modifierFlags:f timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:0 context:nil subtype:8 data1:(media[n]<<16)|f data2:-1];
     if(e.CGEvent)CGEventPost(kCGHIDEventTap,e.CGEvent);}
    return;
   }
-  if(n==3){key(@"↑",@[@"control"],NO);return;}
+  if(n==3){
+   NSTask *task=[NSTask new];
+   task.executableURL=[NSURL fileURLWithPath:@"/System/Applications/Mission Control.app/Contents/MacOS/Mission Control"];
+   if(![task launchAndReturnError:nil])key(@"↑",@[@"control"],NO);
+   return;
+  }
   if(n==4){key(@"空格",@[@"command"],NO);return;}
  }
  if(!text&&!codes[k])return;
@@ -48,10 +54,14 @@ static void prepareAX(void){
  NSRunningApplication*a=NSWorkspace.sharedWorkspace.frontmostApplication;
  if(!AXIsProcessTrusted()||!a||a.processIdentifier==getpid())return;
  NSString *framework=[a.bundleURL.path stringByAppendingPathComponent:@"Contents/Frameworks/Electron Framework.framework"];
- if(![NSFileManager.defaultManager fileExistsAtPath:framework]&&![a.localizedName.lowercaseString containsString:@"workbuddy"]&&![a.bundleIdentifier.lowercaseString containsString:@"workbuddy"])return;
+ NSString *bundle=a.bundleIdentifier.lowercaseString;
+ BOOL chromium=[bundle hasPrefix:@"com.google.chrome"]||[bundle hasPrefix:@"com.microsoft.edgemac"]||
+   [bundle hasPrefix:@"com.brave.browser"]||[bundle hasPrefix:@"org.chromium.chromium"]||[bundle hasPrefix:@"com.vivaldi.vivaldi"];
+ if(!chromium&&![NSFileManager.defaultManager fileExistsAtPath:framework]&&![a.localizedName.lowercaseString containsString:@"workbuddy"]&&![a.bundleIdentifier.lowercaseString containsString:@"workbuddy"])return;
  AXUIElementRef app=AXUIElementCreateApplication(a.processIdentifier);
  AXUIElementSetMessagingTimeout(app,.15);
- if(![attr(app,@"AXManualAccessibility") boolValue])AXUIElementSetAttributeValue(app,CFSTR("AXManualAccessibility"),kCFBooleanTrue);
+ if(chromium)AXUIElementSetAttributeValue(app,CFSTR("AXEnhancedUserInterface"),kCFBooleanTrue);
+ else if(![attr(app,@"AXManualAccessibility") boolValue])AXUIElementSetAttributeValue(app,CFSTR("AXManualAccessibility"),kCFBooleanTrue);
  CFRelease(app);
 }
 static BOOL chinese(TISInputSourceRef src){
@@ -81,6 +91,46 @@ static BOOL editor(AXUIElementRef hit){
  Boolean set=false;
  if(AXUIElementIsAttributeSettable(hit,kAXValueAttribute,&set)==kAXErrorSuccess&&set)return YES;
  return [attr(hit,@"AXFocused") boolValue]&&AXUIElementIsAttributeSettable(hit,kAXSelectedTextRangeAttribute,&set)==kAXErrorSuccess&&set;
+}
+// Browsers may expose the page or toolbar as focused rather than the child editor.
+// Require an actual hit and its own bounds; never use an unrelated focused field.
+static BOOL inputAtPoint(NSPoint pt, NSRect *bounds){
+ if(!AXIsProcessTrusted())return NO;
+ CGFloat top=NSMaxY(NSScreen.screens.firstObject.frame);
+ AXUIElementRef sys=AXUIElementCreateSystemWide(),element=NULL;
+ AXUIElementSetMessagingTimeout(sys,.12);
+ AXUIElementCopyElementAtPosition(sys,pt.x,top-pt.y,&element);
+ CFRelease(sys);
+ if(!element)return NO;
+ id node=CFBridgingRelease(element);
+ pid_t front=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+ for(int i=0;node&&i<6;i++){
+  if(CFGetTypeID((__bridge CFTypeRef)node)!=AXUIElementGetTypeID())break;
+  AXUIElementRef hit=(__bridge AXUIElementRef)node;
+  AXUIElementSetMessagingTimeout(hit,.08);
+  pid_t pid=0;
+  if(AXUIElementGetPid(hit,&pid)!=kAXErrorSuccess||pid!=front||pid==getpid())break;
+  NSString *role=attr(hit,@"AXRole")?:@"";
+  if([@[@"AXWindow",@"AXApplication",@"AXButton",@"AXLink",@"AXMenuItem"] containsObject:role])break;
+  NSNumber *editable=attr(hit,@"AXEditable");
+  BOOL text=[@[@"AXTextField",@"AXSearchField",@"AXTextArea",@"AXTextInput",@"AXSecureTextField"] containsObject:role];
+  if(text||editable.boolValue||([role isEqual:@"AXComboBox"]&&attr(hit,@"AXSelectedTextRange"))){
+   if([editable isEqual:@NO]||[attr(hit,@"AXEnabled") isEqual:@NO])return NO;
+   id pos=attr(hit,@"AXPosition"),size=attr(hit,@"AXSize");
+   CGPoint q;CGSize z;
+   if(!pos||!size||CFGetTypeID((__bridge CFTypeRef)pos)!=AXValueGetTypeID()||
+      CFGetTypeID((__bridge CFTypeRef)size)!=AXValueGetTypeID()||
+      !AXValueGetValue((__bridge AXValueRef)pos,kAXValueCGPointType,&q)||
+      !AXValueGetValue((__bridge AXValueRef)size,kAXValueCGSizeType,&z))return NO;
+   NSRect frame=NSMakeRect(q.x,top-q.y-z.height,z.width,z.height);
+   if(!NSPointInRect(pt,frame)||(!text&&z.height>=420))return NO;
+   if(z.height<420)*bounds=frame;
+   return YES;
+  }
+  if([role isEqual:@"AXWebArea"])break;
+  node=attr(hit,@"AXParent");
+ }
+ return NO;
 }
 // Only called following an explicit pointer event. Never open on focus alone.
 static BOOL focusedAt(NSPoint point, NSRect *bounds){
@@ -201,7 +251,7 @@ static BOOL hardware(void){
 -(void)updateHealth{
  BOOL trust=AXIsProcessTrusted();
  if(trust!=lastTrust){lastTrust=trust;if(trust&&ON(closeOther))[self syncOther:YES];[self watchEditor];if(prefs.visible)[self settings:nil];}
- NSString *state=[NSString stringWithFormat:@"B16-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
+ NSString *state=[NSString stringWithFormat:@"B17-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
  if(![[D stringForKey:@"health"] isEqual:state])[D setObject:state forKey:@"health"];
 }
 -(BOOL)isDarkAppearance{
@@ -396,11 +446,9 @@ static void changedFocus(AXObserverRef observer,AXUIElementRef e,CFStringRef nam
  if(panel.visible&&!behind&&NSPointInRect(p,panel.frame)){probeToken=0;return;}
  if(!NSPointInRect(p,NSScreen.screens.firstObject.visibleFrame)){probeToken=0;return;}
  NSRect r=NSMakeRect(p.x,p.y,1,1);
- BOOL hit=focusedAt(p,&r);
- // The background callback supplies no coordinates. A stationary cursor on an old
- // field cannot authorize reopening without a new focus event or mouse click.
- if(touch && !panel.visible && focusTime<lastTap-.08)hit=NO;
- lastHit=hit?@"点中当前输入框":@"未命中当前输入框";
+ BOOL direct=inputAtPoint(p,&r);
+ BOOL hit=direct||((!touch||panel.visible||focusTime>=lastTap-.08)&&focusedAt(p,&r));
+ lastHit=direct?@"点中编辑控件":hit?@"点中当前输入框":@"未命中输入框";
  if(hit||final)probeToken=0;
  if(hit){
   selected=YES;field=r;
@@ -1019,7 +1067,7 @@ static double padScaleForLevel(NSInteger lv){
  void (^add)(NSString*,SEL,NSString*,BOOL)=^(NSString*t,SEL a,NSString*k,BOOL on){
   NSMenuItem*j=[m addItemWithTitle:t action:a keyEquivalent:@""];j.target=self;j.representedObject=k;j.state=on;
  };
- [m addItemWithTitle:[NSString stringWithFormat:@"Native 16 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
+ [m addItemWithTitle:[NSString stringWithFormat:@"Native 17 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
  add(panel.visible&&!minimized&&!behind?@"隐藏键盘":@"显示键盘",@selector(toggle:),nil,NO);
  add(minimized?@"从悬浮球展开":@"缩成悬浮球",@selector(toggleBall:),nil,minimized);
  add(@"锁定键盘",@selector(pin:),nil,locked);
