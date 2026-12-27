@@ -1088,7 +1088,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         [NSGraphicsContext saveGraphicsState];
         NSBezierPath *cut=[NSBezierPath bezierPathWithRect:CGRectInset(r,-3,-3)];
         [cut appendBezierPath:[NSBezierPath bezierPathWithRoundedRect:r xRadius:rad yRadius:rad]];
-        cut.windingRule=NSEvenOddWindingRule;[cut addClip];
+        cut.windingRule=NSWindingRuleEvenOdd;[cut addClip];
         fillRoundRect(nil,CGRectOffset(r,0,1.4),rad,[NSColor colorWithWhite:0 alpha:.10]);
         [NSGraphicsContext restoreGraphicsState];
         fillGradRoundRect(nil,r,rad,top,bottom);
