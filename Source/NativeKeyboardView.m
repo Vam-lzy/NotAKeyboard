@@ -256,17 +256,23 @@
     [self setNeedsDisplay:YES];
 }
 
+static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void (^block)(NSTimer *)) {
+    NSTimer *tm = [NSTimer timerWithTimeInterval:interval repeats:repeats block:block];
+    [[NSRunLoop mainRunLoop] addTimer:tm forMode:NSRunLoopCommonModes];
+    return tm;
+}
+
 - (void)showToast:(NSString *)text duration:(NSTimeInterval)seconds {
     [_toastTimer invalidate];
     _toastText = [text copy];
     [self setNeedsDisplay:YES];
     __weak typeof(self) weak = self;
-    _toastTimer = [NSTimer scheduledTimerWithTimeInterval:seconds repeats:NO block:^(NSTimer * _Nonnull t) {
+    _toastTimer = scheduleCommonTimer(seconds, NO, ^(NSTimer *t) {
         NativeKeyboardView *s = weak;
         if (!s) return;
         s->_toastText = nil;
         [s setNeedsDisplay:YES];
-    }];
+    });
 }
 
 - (void)setPadButton:(NSString *)key pressed:(BOOL)pressed {
@@ -1785,45 +1791,45 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         __weak typeof(self) weak = self;
         if ([hit.kid isEqual:@"sleep"]) {
             _sleepHolding = YES; _sleepStart = now;
-            _sleepAnimTimer = [NSTimer scheduledTimerWithTimeInterval:0.04 repeats:YES block:^(NSTimer * _Nonnull tm) { [weak setNeedsDisplay:YES]; }];
-            t.timer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:NO block:^(NSTimer * _Nonnull tm) {
+            _sleepAnimTimer = scheduleCommonTimer(0.04, YES, ^(NSTimer *tm) { [weak setNeedsDisplay:YES]; });
+            t.timer = scheduleCommonTimer(1.0, NO, ^(NSTimer *tm) {
                 NativeKeyboardView *s = weak;
-                if (s && s->_touches[key] == t && t.travel < 12) {
+                if (s && s->_touches[key] == t && hypot(t.pt.x - t.startPt.x, t.pt.y - t.startPt.y) < 18) {
                     [s stopSleepAnim];
                     [s.delegate kbSleep];
                 }
-            }];
+            });
         } else if ([hit.kid hasPrefix:@"pick"]) {
             NSInteger idx = [[hit.kid substringFromIndex:4] integerValue];
             CGRect origR = hit.rect;
-            t.timer = [NSTimer scheduledTimerWithTimeInterval:0.46 repeats:NO block:^(NSTimer * _Nonnull tm) {
+            t.timer = scheduleCommonTimer(0.45, NO, ^(NSTimer *tm) {
                 NativeKeyboardView *s = weak;
-                if (s && s->_touches[key] == t && t.travel < 12) {
+                if (s && s->_touches[key] == t && hypot(t.pt.x - t.startPt.x, t.pt.y - t.startPt.y) < 18) {
                     t.didLongCand = YES;
                     [s openDelPopForRect:origR index:idx];
                 }
-            }];
+            });
         } else if ([KeyboardData t9LongMap][hit.kid]) {
             NSArray *chars = [KeyboardData t9LongMap][hit.kid];
             CGRect origR = hit.rect;
-            t.timer = [NSTimer scheduledTimerWithTimeInterval:0.29 repeats:NO block:^(NSTimer * _Nonnull tm) {
+            t.timer = scheduleCommonTimer(0.28, NO, ^(NSTimer *tm) {
                 NativeKeyboardView *s = weak;
-                if (s && s->_touches[key] == t && t.travel < 18 && !t.flickDigit.length) {
+                if (s && s->_touches[key] == t && hypot(t.pt.x - t.startPt.x, t.pt.y - t.startPt.y) < 22 && !t.flickDigit.length) {
                     t.popOpen = YES;
                     [s openPopForRect:origR chars:chars];
                 }
-            }];
+            });
         } else if ([@[@"⌫",@"⌦",@"←",@"→",@"↑",@"↓"] containsObject:hit.kid]) {
             [self tapKey:hit.kid];
             t.repeat = YES;
             NSString *repKey = hit.kid;
-            t.timer = [NSTimer scheduledTimerWithTimeInterval:0.41 repeats:NO block:^(NSTimer * _Nonnull tm) {
+            t.timer = scheduleCommonTimer(0.41, NO, ^(NSTimer *tm) {
                 NativeKeyboardView *s = weak;
                 if (!s || s->_touches[key] != t) return;
-                t.loopTimer = [NSTimer scheduledTimerWithTimeInterval:0.075 repeats:YES block:^(NSTimer * _Nonnull lm) {
+                t.loopTimer = scheduleCommonTimer(0.075, YES, ^(NSTimer *lm) {
                     [weak tapKey:repKey];
-                }];
-            }];
+                });
+            });
         } else if ([[KeyboardData modifierKeys] containsObject:hit.kid]) {
             [self tapKey:hit.kid];
             t.repeat = YES;
@@ -1905,7 +1911,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
             _symScrollY = MAX(0, MIN(_symMaxScrollY, _symScrollY - dy));
             [self setNeedsDisplay:YES];
         }
-        if ([t.kid isEqual:@"sleep"] && t.travel > 12) {
+        if ([t.kid isEqual:@"sleep"] && hypot(pt.x - t.startPt.x, pt.y - t.startPt.y) > 18) {
             [t.timer invalidate];
             [self stopSleepAnim];
             [self setNeedsDisplay:YES];
