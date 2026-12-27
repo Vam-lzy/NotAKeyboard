@@ -37,7 +37,9 @@
  fcntl(_fd,F_SETFD,FD_CLOEXEC);
  NSFileHandle *child=[[NSFileHandle alloc]initWithFileDescriptor:pair[1] closeOnDealloc:YES];
  _task=[NSTask new];_task.standardInput=child;
- _task.executableURL=[NSBundle.mainBundle URLForAuxiliaryExecutable:@"NAKTrackpad"];
+ NSURL *helper=[NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"Contents/Helpers/NAKTrackpad.app"];
+ _task.executableURL=[NSBundle bundleWithURL:helper].executableURL;
+ if(!_task.executableURL)_task.executableURL=[NSBundle.mainBundle URLForAuxiliaryExecutable:@"NAKTrackpad"];
  BOOL launched=_task.executableURL&&[_task launchAndReturnError:nil];
  [child closeFile];
  if(!launched){[self end:@"launch"];return;}

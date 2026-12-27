@@ -47,5 +47,12 @@ cc=(xcrun clang -arch arm64 -mmacosx-version-min=14.0)
 codesign --force --sign - "$app/Contents/Frameworks/librime.1.dylib"
 xcrun clang++ -arch arm64 -mmacosx-version-min=14.0 -std=c++17 -fobjc-arc -fblocks -O2 MT20/Bridge.mm -framework Foundation -framework IOKit -o "$app/Contents/MacOS/NAKTrackpad"
 cp -R MT20 "$app/Contents/Resources/"
-codesign --force --sign - "$app/Contents/MacOS/NAKTrackpad"
-codesign --force --deep --sign - "$app"
+if [[ -n "${NAK_MT_PROFILE:-}" || -n "${NAK_MT_IDENTITY:-}" ]]; then
+  bash MT20/sign-helper.sh "$app/Contents/MacOS/NAKTrackpad" "$app/Contents/Helpers/NAKTrackpad.app"
+  # Do not re-sign the nested helper with an ad hoc signature.
+  rm "$app/Contents/MacOS/NAKTrackpad"
+else
+  codesign --force --sign - "$app/Contents/MacOS/NAKTrackpad"
+fi
+codesign --force --sign - "$app"
+codesign --verify --strict --deep "$app"

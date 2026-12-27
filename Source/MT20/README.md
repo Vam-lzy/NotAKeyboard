@@ -10,3 +10,14 @@ xcrun clang++ -arch arm64 -mmacosx-version-min=14.0 -std=c++17 -fobjc-arc -fbloc
 c++ -std=c++17 test.cpp -o /tmp/test-mt && /tmp/test-mt
 c++ -std=c++17 sequences.cpp -o /tmp/test-frames && /tmp/test-frames
 ```
+
+## Provisioned helper
+
+For the restricted virtual HID entitlement, register the explicit macOS App ID
+`com.vamlzy.NotAKeyboard.Native.Trackpad`. Set NAK_MT_PROFILE to the Apple-issued
+profile path and NAK_MT_IDENTITY to the matching keychain identity before running
+Source/build.sh. Keep profiles and private keys outside the source directory.
+The preflight checks platform, expiration, identifier, team and HID eligibility.
+Only macOS can decide whether the resulting helper is authorized. A successful
+launch still requires a feature handshake and a matching driver in IORegistry.
+Without the variables, the development build retains the original fallback.
