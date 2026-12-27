@@ -2,24 +2,29 @@
 
 **V0.2 · macOS ARM64 · Build 21**
 
-为一加平板 2 Pro 的 Erhai macOS 环境设计的触控键盘。支持标准、分离和悬浮布局，26 键与九键拼音，触摸板、快捷键、中文候选及外观设置。
+为一加平板 2 Pro 的 Erhai macOS 环境设计的触控键盘。支持标准、分离和悬浮布局，26 键与九键拼音，触摸板、快捷键、中文候选及外观设置。其他平板暂未测试。
 
 [下载 V0.2 DMG](https://github.com/Vam-lzy/NotAKeyboard/releases/download/v0.2/NotAKeyboard-V0.2-arm64.dmg) · [已知问题](KNOWN-ISSUES.md) · [提交问题](https://github.com/Vam-lzy/NotAKeyboard/issues)
 
-## 布局预览
+## 实机截图
 
-以下为依据布局绘制的示意图，供辨认功能使用。实机外观以安装后的界面为准。
+![标准 26 键与设置](docs/standard-screenshot.png)
 
-![标准布局](docs/standard-v02.png)
-![分离布局](docs/split-v02.png)
-![悬浮布局](docs/floating-v02.png)
-![九键布局](docs/t9-v02.png)
+![分离布局与触摸板](docs/split-screenshot.png)
+
+![悬浮九键与触摸板](docs/floating-t9-screenshot.png)
+
+![九键及触摸板](docs/t9-trackpad-screenshot.png)
+
+![仅触摸板模式](docs/trackpad-screenshot.png)
+
+![毛玻璃外观设置](docs/glass-screenshot.png)
 
 ## 安装
 
 下载并打开 DMG，将 NotAKeyboard.app 拖入 Applications。退出旧版后再打开新版，避免同时运行。建议先备份旧版。
 
-在系统设置的「隐私与安全性 → 辅助功能」中授权 NotAKeyboard，退出后重新打开。先在文本编辑中测试输入。保留系统辅助功能键盘作为备用。
+**升级后需要删除旧的辅助功能授权并重新授权。** 先退出 NotAKeyboard，打开「系统设置 → 隐私与安全性 → 辅助功能」，选中旧的 NotAKeyboard 条目并移除。打开新安装的 NotAKeyboard，再在辅助功能列表中添加并开启权限，退出后重新打开应用。先在文本编辑中测试输入。保留系统辅助功能键盘作为备用。
 
 本版采用临时签名，未经 Apple 公证。校验值见发布页 SHA256SUMS。无需关闭系统安全防护。
 
