@@ -64,7 +64,7 @@
     BOOL _showFn;
     BOOL _sound;
     BOOL _minimized;
-    BOOL _dark;
+    BOOL _dark, _glass;
     BOOL _ballActive;
     BOOL _padLeftPressed;
     BOOL _padRightPressed;
@@ -212,6 +212,7 @@
     _showFn = [cfg[@"fn"] boolValue];
     _sound = [cfg[@"sound"] boolValue];
     _minimized = [cfg[@"mini"] boolValue];
+    _glass = [cfg[@"glass"] boolValue];
     _dark = [cfg[@"dark"] boolValue];
     _openMenu = @"";
     [self closePopups];
@@ -408,11 +409,12 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
     BOOL combo = (_mode >= 4 && _padStyle == 1);
 
     CGFloat padX = (_mode == 1) ? MAX(4, W * 0.005) : (tiny ? MAX(5, W * 0.015) : MAX(8, W * 0.01));
-    CGFloat padBot = MAX(5, H * 0.012);
+    CGFloat padBot = (_mode <= 3 && _atTop) ? 18 : MAX(5, H * 0.012);
     CGFloat gap = tiny ? MAX(4, MIN(7, W * 0.012)) : MAX(4, MIN(8, MIN(W * 0.0055, H * 0.013)));
     CGFloat barH = solo ? MAX(34, MIN(44, H * 0.16)) : (tiny ? MAX(32, MIN(40, H * 0.12)) : MAX(34, MIN(44, H * 0.105)));
     if (combo) barH = MAX(30, MIN(38, H * 0.075));
 
+    barH = MAX(barH, W < 500 ? 40 : 48);
     _barRect = CGRectMake(padX, 2, W - padX * 2, barH);
     [self layoutTopBar:solo nine:nine tiny:tiny];
 
@@ -498,10 +500,10 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
 - (void)layoutTopBar:(BOOL)solo nine:(BOOL)nine tiny:(BOOL)tiny {
     CGFloat x = _barRect.origin.x + 2;
     CGFloat cy = CGRectGetMidY(_barRect);
-    CGFloat btnH = MAX(24, MIN(32, _barRect.size.height - 6));
-    CGFloat iconW = (tiny || solo) ? 26 : 30;
-    CGFloat sp = (tiny || solo) ? 4 : 6;
-
+    CGFloat sp = _barRect.size.width < 510 ? 3 : 6;
+    CGFloat iconW = MIN(_barRect.size.height-4, floor((_barRect.size.width-(tiny?120:110)-9*sp)/7));
+    iconW = MAX(26,MIN(44,iconW));
+    CGFloat btnH = iconW;
     // Right icons (from right to left): hide, ball, sleep, settings, lock
     CGFloat rx = CGRectGetMaxX(_barRect) - 2;
     NSArray *rightDefs = @[
@@ -538,18 +540,7 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
         [_barItems addObject:mIt];
         x += mw + sp;
 
-        if (_mode >= 4) {
-            NSArray *padNames = @[@"触摸板", @"键盘+板", @"仅触摸板"];
-            NSString *plbl = [NSString stringWithFormat:@"%@ ▾", padNames[MIN(2, MAX(0, _padStyle))]];
-            CGFloat pw = ceil([plbl sizeWithAttributes:@{NSFontAttributeName: pillFont}].width) + (tiny ? 12 : 16);
-            if (x + pw < rx - 10) {
-                KBItem *pIt = [self makeItem:@"menu:pad" label:plbl rect:CGRectMake(x, cy - btnH * 0.5, pw, btnH) style:KBKeyStyleUtil];
-                pIt.isPill = YES; pIt.active = (_padStyle > 0);
-                [_barItems addObject:pIt];
-                x += pw + sp;
-            }
-        }
-        if (!nine) {
+        {
             BOOL isSym = [@[@"最近",@"颜文字",@"表情",@"中文符号",@"英文符号",@"更多"] containsObject:_layer];
             if (x + iconW < rx - 10) {
                 KBItem *sIt = [self makeItem:(isSym ? @"返回" : @"颜文字") label:@"" rect:CGRectMake(x, cy - btnH * 0.5, iconW, btnH) style:KBKeyStyleUtil];
@@ -561,7 +552,19 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
                 BOOL isEd = [_layer isEqual:@"编辑"];
                 KBItem *eIt = [self makeItem:(isEd ? @"返回" : @"编辑") label:@"" rect:CGRectMake(x, cy - btnH * 0.5, iconW, btnH) style:KBKeyStyleUtil];
                 eIt.symbol = @"pencil"; eIt.isIcon = YES; eIt.active = isEd;
-                [_barItems addObject:eIt];
+                [_barItems addObject:eIt]; x += iconW + sp;
+            }
+        }
+        if (_mode >= 4) {
+            NSArray *padNames = @[@"触摸板", @"键盘+板", @"仅触摸板"];
+            NSString *plbl = [NSString stringWithFormat:@"%@ ▾", padNames[MIN(2, MAX(0, _padStyle))]];
+            CGFloat pw = ceil([plbl sizeWithAttributes:@{NSFontAttributeName: pillFont}].width) + (tiny ? 12 : 16);
+            if (x+pw > rx-2) { plbl=@"板"; pw=28; }
+            if (x + pw <= rx - 2) {
+                KBItem *pIt = [self makeItem:@"menu:pad" label:plbl rect:CGRectMake(x, cy - btnH * 0.5, pw, btnH) style:KBKeyStyleUtil];
+                pIt.isPill = YES; pIt.active = (_padStyle > 0);
+                [_barItems addObject:pIt];
+                x += pw + sp;
             }
         }
     }
@@ -649,7 +652,7 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
         [_candItems addObject:pIt];
         lx += pw + 4;
     }
-    NSString *pend = _rimePending.length ? _rimePending : _rimeRaw;
+    NSString *pend = _rimePending;
     if (pend.length > 0) {
         NSFont *pf = [NSFont systemFontOfSize:13.5 weight:NSFontWeightSemibold];
         CGFloat pw = MIN(MAX(44, rx - lx), ceil([pend sizeWithAttributes:@{NSFontAttributeName: pf}].width) + 12);
@@ -658,21 +661,6 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
         [_candItems addObject:pIt];
         lx += pw + 5;
     }
-    // Quick syllable chips if space remains
-    NSFont *cf = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
-    NSInteger maxChips = (W_OF(pyRow) < 420) ? 2 : 5;
-    NSInteger shown = 0;
-    for (NSString *syl in _rimeSyls) {
-        if (shown >= maxChips) break;
-        CGFloat cw = ceil([syl sizeWithAttributes:@{NSFontAttributeName: cf}].width) + 12;
-        if (lx + cw > rx) break;
-        KBItem *cIt = [self makeItem:[@"syl:" stringByAppendingString:syl] label:syl rect:CGRectMake(lx, pyRow.origin.y + 1, cw, pyH - 3) style:KBKeyStyleUtil];
-        cIt.isChip = YES;
-        [_candItems addObject:cIt];
-        lx += cw + 4;
-        shown++;
-    }
-
     // Bottom row: ‹ [candidates...] ›
     CGFloat navW = 26;
     KBItem *prevBtn = [self makeItem:@"prev" label:@"‹" rect:CGRectMake(wdRow.origin.x, wdRow.origin.y, navW, wdH) style:KBKeyStyleUtil];
@@ -1095,11 +1083,6 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         if ([it.kid isEqual:@"lock"] && _locked) fillRoundRect(nil, r, rad, th.pressedBg);
         else if (it.active) fillRoundRect(nil, r, rad, th.pillActiveBg);
         else fillRoundRect(nil, r, rad, th.pillBg);
-        if ([it.kid isEqual:@"sleep"] && _sleepHolding) {
-            double prog = MIN(1.0, (NSProcessInfo.processInfo.systemUptime - _sleepStart) / 1.0);
-            CGRect fr = CGRectMake(r.origin.x, CGRectGetMaxY(r) - r.size.height * prog, r.size.width, r.size.height * prog);
-            fillRoundRect(nil, fr, rad, [th.pressedBg colorWithAlphaComponent:0.55]);
-        }
     } else if (it.isTool) {
         fillRoundRect(nil, r, rad, it.active ? th.pillActiveBg : th.pillBg);
     } else if (it.isChip) {
@@ -1116,14 +1099,14 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
     } else if (it.style == KBKeyStyleUtil || it.style == KBKeyStyleMod) {
         CGRect sh = CGRectOffset(r, 0, 1.5);
         fillRoundRect(nil, sh, rad, th.keyShadow);
-        fillGradRoundRect(nil, r, rad, th.utilTop, th.utilBottom);
+        if (_glass) fillRoundRect(nil,r,rad,[NSColor colorWithWhite:.94 alpha:.56]); else fillGradRoundRect(nil, r, rad, th.utilTop, th.utilBottom);
         strokeRoundRect(r, rad, th.keyBorder, 1.0);
     } else if (it.style == KBKeyStyleAccent) {
         fillRoundRect(nil, r, rad, th.pillActiveBg);
     } else {
         CGRect sh = CGRectOffset(r, 0, 1.5);
         fillRoundRect(nil, sh, rad, th.keyShadow);
-        fillGradRoundRect(nil, r, rad, th.keyTop, th.keyBottom);
+        if (_glass) fillRoundRect(nil,r,rad,[NSColor colorWithWhite:1 alpha:.62]); else fillGradRoundRect(nil, r, rad, th.keyTop, th.keyBottom);
         strokeRoundRect(r, rad, th.keyBorder, 1.0);
     }
 
@@ -1151,7 +1134,18 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
     }
 
     if (it.isIcon && it.symbol.length) {
-        [self drawTintedSymbol:it.symbol inRect:r pt:14 weight:NSFontWeightMedium color:fg];
+        CGFloat side=MIN(r.size.width,r.size.height);
+        if ([it.kid isEqual:@"sleep"]) {
+            fg=NSColor.whiteColor;
+            fillRoundRect(nil,r,side/2,[NSColor colorWithSRGBRed:.04 green:.14 blue:.39 alpha:1]);
+            if (_sleepHolding) {
+                CGFloat progress=MIN(1,MAX(0,NSProcessInfo.processInfo.systemUptime-_sleepStart));
+                NSBezierPath *arc=[NSBezierPath bezierPath];
+                [arc appendBezierPathWithArcWithCenter:NSMakePoint(CGRectGetMidX(r),CGRectGetMidY(r)) radius:side/2-2 startAngle:-90 endAngle:-90+360*progress clockwise:NO];
+                arc.lineWidth=3;[[NSColor colorWithSRGBRed:.12 green:.8 blue:1 alpha:1] setStroke];[arc stroke];
+            }
+        }
+        [self drawTintedSymbol:it.symbol inRect:r pt:MIN(23,side*.54) weight:NSFontWeightMedium color:fg];
         return;
     }
 
@@ -1252,12 +1246,13 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
     }
 
     // Panel surface (semi-transparent over NSVisualEffectView for real frosted glass)
-    CGFloat panelRad = (_mode == 1) ? 0 : 18;
-    fillRoundRect(ctx, b, panelRad, th.panelBg);
+    CGContextClearRect(ctx,dirtyRect);
+    CGFloat panelRad = 18;
+    fillRoundRect(ctx, b, panelRad, _glass ? [NSColor colorWithWhite:1 alpha:0.19] : th.panelBg);
     if (panelRad > 0) strokeRoundRect(b, panelRad, th.panelBorder, 1.0);
 
     // Center grip bar in top bar
-    if (_mode >= 4 || _padStyle == 2) {
+    if ((_mode >= 4 || _padStyle == 2) && b.size.width>=680) {
         CGFloat gw = [self isTinyMode] ? 32 : 52;
         fillRoundRect(ctx, CGRectMake(CGRectGetMidX(_barRect) - gw * 0.5, CGRectGetMidY(_barRect) - 2, gw, 4), 2, [th.keySubText colorWithAlphaComponent:0.45]);
     }
@@ -1284,7 +1279,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         fillGradRoundRect(ctx, _padRect, 14, th.padBgTop, th.padBgBottom);
         strokeRoundRect(_padRect, 14, th.padBorder, 1.2);
         CGRect touchArea = CGRectMake(_padRect.origin.x, _padRect.origin.y, _padRect.size.width, _padRect.size.height - _padLeftRect.size.height);
-        [self drawCenteredText:@"触摸板" inRect:touchArea font:[NSFont systemFontOfSize:14 weight:NSFontWeightMedium] color:th.padText];
+        [self drawTintedSymbol:@"cursorarrow" inRect:touchArea pt:24 weight:NSFontWeightMedium color:th.padText];
 
         // Left / Right mouse buttons
         if (!CGRectIsEmpty(_padLeftRect)) {

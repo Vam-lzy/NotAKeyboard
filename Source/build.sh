@@ -26,6 +26,7 @@ for f in Resources/AppIcon.icns Resources/ThirdParty.txt; do
   if [ -f "$f" ]; then cp "$f" "$app/Contents/Resources/"; fi
 done
 cp Info.plist "$app/Contents/"
+python3 make_t9.py "$app/Contents/Resources/words.db"
 cp ../ThirdParty/rime-ice/LICENSE "$app/Contents/Resources/RimeIce-LICENSE"
 
 # Bundle prebuilt rime-ice T9 + melt_eng data (compiled prism/table + opencc; omit 44MB cn_dicts sources)
@@ -40,7 +41,7 @@ bin="$app/Contents/MacOS/NotAKeyboard"
 cc=(xcrun clang -arch arm64 -mmacosx-version-min=14.0)
 "${cc[@]}" -fobjc-arc -fblocks -O2 -I. -I"$rime_inc" main.m RimeBridge.m KeyboardData.m NativeKeyboardView.m \
   "$app/Contents/Frameworks/librime.1.dylib" -Wl,-rpath,@executable_path/../Frameworks \
-  -framework Cocoa -framework QuartzCore -framework ApplicationServices -framework Carbon -framework IOKit -framework ServiceManagement \
+  -lsqlite3 -framework Cocoa -framework QuartzCore -framework ApplicationServices -framework Carbon -framework IOKit -framework ServiceManagement \
   -o "$bin"
 
 codesign --force --sign - "$app/Contents/Frameworks/librime.1.dylib"

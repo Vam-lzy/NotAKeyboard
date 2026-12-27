@@ -1,3 +1,4 @@
+#import <sqlite3.h>
 #import "RimeBridge.h"
 #import "rime_api.h"
 
@@ -72,6 +73,8 @@ static NSString *digitsOnly(NSString *s) {
 @implementation RimeBridge {
     RimeApi *_api;
     RimeSessionId _sid;
+    NSArray *_offline;
+    NSString *_offlinePrefix;
     NSString *_sharedDir;
     NSString *_userDir;
     NSMutableArray<LockedChunk *> *_chunks;
@@ -361,6 +364,60 @@ static NSString *digitsOnly(NSString *s) {
         [syllables addObjectsFromArray:extra];
     }
 
+    // Preserve engine indices for ordinary candidates. Only replace an empty/non-Chinese page.
+    _offline=nil; _offlinePrefix=nil;
+    if (!cands.count && hasCtx && ctx.menu.page_no==0) {
+        for(int j=0;j<ctx.menu.num_candidates;j++){
+            RimeCandidate c=ctx.menu.candidates[j];
+            if(c.text) [cands addObject:@{@"t":@(c.text),@"c":c.comment?@(c.comment):@""}];
+        }
+    }
+    BOOL chinese=NO;
+    for(NSDictionary *v in cands) if([v[@"t"] rangeOfString:@"[一-鿿]" options:NSRegularExpressionSearch].location!=NSNotFound){chinese=YES;break;}
+    if(!chinese && raw.length){
+        NSString *input=rimePrefix.length?pendingRaw:raw;
+        NSMutableString *digits=[NSMutableString string];
+        for(NSUInteger j=0;j<input.length;j++){
+            unichar ch=[input characterAtIndex:j];
+            char code=(ch>='2'&&ch<='9')?(char)ch:(ch<128?charToT9((char)ch):0);
+            if(code)[digits appendFormat:@"%c",code];
+        }
+        NSString *locked=[input componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"23456789"]].firstObject;
+        locked=[locked stringByReplacingOccurrencesOfString:@"'" withString:@" "];
+        locked=[locked stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        sqlite3 *db=NULL; sqlite3_stmt *q=NULL;
+        NSString *path=[NSBundle.mainBundle pathForResource:@"words" ofType:@"db"];
+        if(path && sqlite3_open_v2(path.fileSystemRepresentation,&db,SQLITE_OPEN_READONLY,NULL)==SQLITE_OK &&
+           sqlite3_prepare_v2(db,"SELECT entries FROM words WHERE digits=?",-1,&q,NULL)==SQLITE_OK){
+            NSMutableArray *choices=[NSMutableArray array];
+            NSMutableSet *seen=[NSMutableSet set];
+            for(NSUInteger length=MIN(digits.length,48);length>0 && choices.count<80;length--){
+            sqlite3_reset(q);
+            NSString *key=[digits substringToIndex:length];
+            sqlite3_bind_text(q,1,key.UTF8String,-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(q)==SQLITE_ROW){
+                NSData *data=[NSData dataWithBytes:sqlite3_column_blob(q,0) length:sqlite3_column_bytes(q,0)];
+                NSArray *rows=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+
+                for(NSArray *row in rows){
+                    if(locked.length && ![row[1] hasPrefix:locked])continue;
+                    if(length<digits.length && ![pinyinToT9(row[1]) isEqual:key]) continue;
+                    if([seen containsObject:row[0]])continue;
+                    [seen addObject:row[0]];
+                    [choices addObject:@{@"t":row[0],@"c":row[1],@"tail":[digits substringFromIndex:length]}];
+                    if(choices.count>=80)break;
+                }
+                if(length==digits.length && choices.count)break;
+            }
+            }
+            if(choices.count){
+                _offline=choices; _offlinePrefix=[chunkPrefix stringByAppendingString:rimePrefix];
+                cands=choices; hasMore=NO;
+            }
+        }
+        if(q)sqlite3_finalize(q);
+        if(db)sqlite3_close(db);
+    }
     // Build human-readable pending pinyin display (prefer first candidate's comment, fallback to pendingRaw).
     NSString *displayPending = pendingRaw;
     if (cands.count > 0) {
@@ -371,6 +428,8 @@ static NSString *digitsOnly(NSString *s) {
     }
 
     NSString *totalPrefix = [chunkPrefix stringByAppendingString:rimePrefix];
+    if([displayPending rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet].location!=NSNotFound)
+        displayPending=syllables.firstObject?:@"";
     BOOL active = (raw.length > 0 || chunkPrefix.length > 0);
 
     if (hasCtx) _api->free_context(&ctx);
@@ -398,6 +457,14 @@ static NSString *digitsOnly(NSString *s) {
     return text;
 }
 
+- (NSDictionary *)commitOffline:(NSInteger)i {
+    if(i<0 || i>=_offline.count)return [self snapshotWithCommit:nil];
+    NSString *word=[_offlinePrefix stringByAppendingString:_offline[i][@"t"]];
+    NSString *tail=_offline[i][@"tail"];
+    [self resetState];
+    if(tail.length)[self feedRawString:tail];
+    return [self snapshotWithCommit:word];
+}
 - (NSDictionary *)processInput:(NSString *)action value:(nullable NSString *)value {
     @synchronized(self) {
     if (!_ready || !_sid) return [self snapshotWithCommit:nil];
@@ -432,6 +499,7 @@ static NSString *digitsOnly(NSString *s) {
         return [self snapshotWithCommit:[self consumeCommit]];
     }
 
+    if(_offline.count && ([action isEqual:@"space"]||[action isEqual:@"return"]))return [self commitOffline:0];
     if ([action isEqual:@"space"]) {
         _api->process_key(_sid, 0x0020, 0); // XK_space
         return [self snapshotWithCommit:[self consumeCommit]];
@@ -467,6 +535,7 @@ static NSString *digitsOnly(NSString *s) {
 - (NSDictionary *)selectCandidate:(NSInteger)index {
     @synchronized(self) {
         if (!_ready || !_sid || index < 0) return [self snapshotWithCommit:nil];
+        if(_offline.count)return [self commitOffline:index];
         _api->select_candidate(_sid, (size_t)index);
         return [self snapshotWithCommit:[self consumeCommit]];
     }
@@ -475,6 +544,7 @@ static NSString *digitsOnly(NSString *s) {
 - (NSDictionary *)deleteCandidate:(NSInteger)index {
     @synchronized(self) {
         if (!_ready || !_sid || index < 0) return [self snapshotWithCommit:nil];
+        if(_offline.count)return [self snapshotWithCommit:nil];
         _api->delete_candidate(_sid, (size_t)index);
         return [self snapshotWithCommit:nil];
     }

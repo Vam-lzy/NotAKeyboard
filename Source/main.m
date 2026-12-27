@@ -211,12 +211,12 @@ static BOOL hardware(void){
 -(void)updateHealth{
  BOOL trust=AXIsProcessTrusted();
  if(trust!=lastTrust){lastTrust=trust;[self watchEditor];if(prefs.visible)[self settings:nil];}
- NSString *state=[NSString stringWithFormat:@"B12-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
+ NSString *state=[NSString stringWithFormat:@"B13-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
  if(![[D stringForKey:@"health"] isEqual:state])[D setObject:state forKey:@"health"];
 }
 -(BOOL)isDarkAppearance{
  NSInteger th=[D integerForKey:@"theme"];
- if(th==1)return NO;
+ if(th==1||th==3)return NO;
  if(th==2)return YES;
  NSString *style=[D stringForKey:@"AppleInterfaceStyle"];
  return [style isKindOfClass:NSString.class]&&[style isEqual:@"Dark"];
@@ -225,7 +225,7 @@ static BOOL hardware(void){
  NSInteger th=0;
  if([sender isKindOfClass:NSMenuItem.class])th=((NSMenuItem*)sender).tag;
  else if([sender isKindOfClass:NSSegmentedControl.class])th=((NSSegmentedControl*)sender).selectedSegment;
- if(th<0||th>2)th=0;
+ if(th<0||th>3)th=0;
  [D setInteger:th forKey:@"theme"];
  [self refresh];
  if(prefs.visible&&![sender isKindOfClass:NSSegmentedControl.class])[self settings:nil];
@@ -235,10 +235,11 @@ static BOOL hardware(void){
  [self updateHealth];
  if(!ready||!kbView)return;
  BOOL dark=[self isDarkAppearance];
- glass.material=dark?NSVisualEffectMaterialHUDWindow:NSVisualEffectMaterialPopover;
+ BOOL frosted=[D integerForKey:@"theme"]==3;
+ glass.material=frosted?NSVisualEffectMaterialUnderWindowBackground:dark?NSVisualEffectMaterialHUDWindow:NSVisualEffectMaterialPopover;
  glass.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
- glass.layer.cornerRadius=minimized?28.0:(mode==1?0.0:18.0);
- NSDictionary *cfg=@{@"mode":@(mode),@"top":@(atTop),@"padStyle":@(mode<4?0:ON(padOnly)?2:ON(floatPad)?1:0),@"lock":@(locked),@"fn":@(ON(fn)),@"avoid":@(ON(avoid)),@"sound":@(ON(sound)),@"mini":@(minimized),@"dark":@(dark)};
+ glass.layer.cornerRadius=minimized?28.0:18.0;
+ NSDictionary *cfg=@{@"mode":@(mode),@"top":@(atTop),@"padStyle":@(mode<4?0:ON(padOnly)?2:ON(floatPad)?1:0),@"lock":@(locked),@"fn":@(ON(fn)),@"avoid":@(ON(avoid)),@"sound":@(ON(sound)),@"mini":@(minimized),@"glass":@(frosted),@"dark":@(dark)};
  if([cfg isEqualToDictionary:lastCfg])return;
  lastCfg=cfg;
  [kbView applyConfig:cfg];
@@ -265,7 +266,7 @@ static BOOL hardware(void){
  if(mode==1){
   double fraction=[D doubleForKey:[[self slot] stringByAppendingString:@"Height"]];
   h=round(f.size.height*(fraction?MAX(.28,MIN(.72,fraction)):.5));
-  r=NSMakeRect(f.origin.x,atTop?NSMaxY(f)-h:f.origin.y,f.size.width,h);
+  r=NSMakeRect(f.origin.x+12,atTop?NSMaxY(f)-h-8:f.origin.y+8,w,h);
  }else if(mode==2||mode==3){
   double fraction=[D doubleForKey:[[self slot] stringByAppendingString:@"SplitHeight"]];
   if(fraction>0)h=round(f.size.height*MAX(.28,MIN(.72,fraction)));
@@ -275,6 +276,7 @@ static BOOL hardware(void){
   if(ON(padOnly)){w=MIN(w,580);h=MIN(f.size.height*.65,360);}else if(ON(floatPad))h=MIN(f.size.height*.9,h*1.47);
   r=NSMakeRect(NSMaxX(f)-w-16,NSMinY(f)+28,w,h);
   NSString *saved=[D stringForKey:[self frameName]];if(saved)r=NSRectFromString(saved);
+  r.size.width=MAX(r.size.width,ON(padOnly)?300:(mode==4?520:390));
   if(selected&&ON(avoid)&&!ON(padOnly)&&NSIntersectsRect(r,NSInsetRect(field,-8,-8))){
    CGFloat aboveY=NSMaxY(field)+12,belowY=NSMinY(field)-r.size.height-12;
    if(aboveY+r.size.height<=NSMaxY(f))r.origin.y=aboveY;
@@ -965,7 +967,7 @@ static double padScaleForLevel(NSInteger lv){
 -(void)kbResizeBy:(CGPoint)d{
  NSRect f=NSScreen.screens.firstObject.visibleFrame,r=panel.frame;
  CGFloat top=NSMaxY(r);
- CGFloat minW=ON(padOnly)?240:(mode==4?520:300);
+ CGFloat minW=ON(padOnly)?300:(mode==4?520:390);
  CGFloat minH=ON(padOnly)?180:240;
  r.size.width=MAX(minW,MIN(NSMaxX(f)-r.origin.x,r.size.width+d.x));
  r.size.height=MAX(minH,MIN(top-f.origin.y,r.size.height+d.y));
@@ -976,7 +978,7 @@ static double padScaleForLevel(NSInteger lv){
  if(mode>3)return;
  NSRect f=NSScreen.screens.firstObject.visibleFrame,r=panel.frame;
  r.size.height=round(MAX(.28*f.size.height,MIN(.72*f.size.height,height)));
- CGFloat padY=mode==1?0:8;
+ CGFloat padY=8;
  r.origin.y=atTop?NSMaxY(f)-r.size.height-padY:f.origin.y+padY;
  [panel setFrame:r display:YES];
  NSString *hk=[[self slot] stringByAppendingString:(mode==1?@"Height":@"SplitHeight")];
@@ -1015,7 +1017,7 @@ static double padScaleForLevel(NSInteger lv){
  void (^add)(NSString*,SEL,NSString*,BOOL)=^(NSString*t,SEL a,NSString*k,BOOL on){
   NSMenuItem*j=[m addItemWithTitle:t action:a keyEquivalent:@""];j.target=self;j.representedObject=k;j.state=on;
  };
- [m addItemWithTitle:[NSString stringWithFormat:@"Native 12 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
+ [m addItemWithTitle:[NSString stringWithFormat:@"Native 13 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
  add(panel.visible&&!minimized&&!behind?@"隐藏键盘":@"显示键盘",@selector(toggle:),nil,NO);
  add(minimized?@"从悬浮球展开":@"缩成悬浮球",@selector(toggleBall:),nil,minimized);
  add(@"锁定键盘",@selector(pin:),nil,locked);
@@ -1045,8 +1047,8 @@ static double padScaleForLevel(NSInteger lv){
  NSMenuItem *thRoot=[m addItemWithTitle:@"键盘外观" action:nil keyEquivalent:@""];
  NSMenu *thMenu=[[NSMenu alloc]initWithTitle:@"键盘外观"];
  NSInteger curTh=[D integerForKey:@"theme"];
- NSArray *thLabels=@[@"跟随系统",@"浅色",@"深色"];
- for(NSInteger k=0;k<3;k++){
+ NSArray *thLabels=@[@"跟随系统",@"浅色",@"深色",@"毛玻璃"];
+ for(NSInteger k=0;k<thLabels.count;k++){
   NSMenuItem *ti=[thMenu addItemWithTitle:thLabels[k] action:@selector(setThemeMode:) keyEquivalent:@""];
   ti.target=self;ti.tag=k;ti.state=(k==curTh);
  }
@@ -1078,7 +1080,7 @@ static double padScaleForLevel(NSInteger lv){
  if(!about){
   about=[self window:@"关于 NotAKeyboard" width:520 height:468];
   NSImageView*i=[NSImageView imageViewWithImage:NSApp.applicationIconImage];i.frame=NSMakeRect(180,312,160,150);[about.contentView addSubview:i];
-  NSArray*lines=@[@"NotAKeyboard",@"版本 V0.1",@"为平板上的 macOS 设计的触控键盘。",@"支持全键盘与九宫格拼音，可分离、悬浮。",@"用分离键盘中央的触摸板控制指针，",@"长按睡眠键 1 秒即可让 Mac 睡眠。",@"@Vam-lzy"];
+  NSArray*lines=@[@"NotAKeyboard",@"版本 V0.2",@"为平板上的 macOS 设计的触控键盘。",@"支持全键盘与九宫格拼音，可分离、悬浮。",@"用分离键盘中央的触摸板控制指针，",@"长按睡眠键 1 秒即可让 Mac 睡眠。",@"@Vam-lzy"];
   int y[]={266,233,188,157,126,95,50};
   for(int j=0;j<7;j++){NSTextField*l=[NSTextField labelWithString:lines[j]];l.alignment=NSTextAlignmentCenter;l.font=j?[NSFont systemFontOfSize:17]:[NSFont boldSystemFontOfSize:33];l.frame=NSMakeRect(5,y[j],510,j?26:43);[about.contentView addSubview:l];}
   NSButton *link=[NSButton buttonWithTitle:@"https://github.com/Vam-lzy  ↗" target:self action:@selector(link:)];link.bordered=NO;link.contentTintColor=NSColor.linkColor;link.frame=NSMakeRect(70,14,380,32);[about.contentView addSubview:link];
@@ -1098,8 +1100,8 @@ static double padScaleForLevel(NSInteger lv){
   NSTextField*l=[NSTextField labelWithString:a[1]];l.font=[NSFont systemFontOfSize:16];l.frame=NSMakeRect(25,y+3,500,24);[v addSubview:l];y-=44;
  }
  NSTextField *thLbl=[NSTextField labelWithString:@"键盘外观"];thLbl.font=[NSFont systemFontOfSize:16];thLbl.frame=NSMakeRect(25,y+2,130,24);[v addSubview:thLbl];
- NSSegmentedControl *thSeg=[NSSegmentedControl segmentedControlWithLabels:@[@"跟随系统",@"浅色",@"深色"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(setThemeMode:)];
- thSeg.frame=NSMakeRect(170,y,422,28);thSeg.selectedSegment=MAX(0,MIN(2,[D integerForKey:@"theme"]));[v addSubview:thSeg];y-=44;
+ NSSegmentedControl *thSeg=[NSSegmentedControl segmentedControlWithLabels:@[@"跟随系统",@"浅色",@"深色",@"毛玻璃"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(setThemeMode:)];
+ thSeg.frame=NSMakeRect(170,y,422,28);thSeg.selectedSegment=MAX(0,MIN(3,[D integerForKey:@"theme"]));[v addSubview:thSeg];y-=44;
  NSTextField *spdLbl=[NSTextField labelWithString:@"触摸板灵敏度"];spdLbl.font=[NSFont systemFontOfSize:16];spdLbl.frame=NSMakeRect(25,y+2,130,24);[v addSubview:spdLbl];
  NSSegmentedControl *seg=[NSSegmentedControl segmentedControlWithLabels:@[@"极慢",@"较慢",@"标准",@"较快",@"极快"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(setPadSpeed:)];
  seg.frame=NSMakeRect(170,y,422,28);seg.selectedSegment=MAX(0,MIN(4,[D integerForKey:@"padSpeed"]));[v addSubview:seg];y-=44;
