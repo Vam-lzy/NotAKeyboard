@@ -211,7 +211,7 @@ static BOOL hardware(void){
 -(void)updateHealth{
  BOOL trust=AXIsProcessTrusted();
  if(trust!=lastTrust){lastTrust=trust;[self watchEditor];if(prefs.visible)[self settings:nil];}
- NSString *state=[NSString stringWithFormat:@"B14-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
+ NSString *state=[NSString stringWithFormat:@"B15-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
  if(![[D stringForKey:@"health"] isEqual:state])[D setObject:state forKey:@"health"];
 }
 -(BOOL)isDarkAppearance{
@@ -228,7 +228,7 @@ static BOOL hardware(void){
  if(th<0||th>3)th=0;
  [D setInteger:th forKey:@"theme"];
  [self refresh];
- if(prefs.visible&&![sender isKindOfClass:NSSegmentedControl.class])[self settings:nil];
+ if(prefs.visible)[self settings:nil];
 }
 -(void)refresh{
  item.button.contentTintColor=(panel.visible&&!behind)?NSColor.systemBlueColor:nil;
@@ -236,7 +236,9 @@ static BOOL hardware(void){
  if(!ready||!kbView)return;
  BOOL dark=[self isDarkAppearance];
  BOOL frosted=[D integerForKey:@"theme"]==3;
- glass.material=frosted?NSVisualEffectMaterialMenu:dark?NSVisualEffectMaterialHUDWindow:NSVisualEffectMaterialPopover;
+ glass.material=frosted?NSVisualEffectMaterialHeaderView:dark?NSVisualEffectMaterialHUDWindow:NSVisualEffectMaterialPopover;
+ // Cross-fade the system backdrop only. Key labels stay fully legible.
+ glass.alphaValue=frosted ? [D doubleForKey:@"glassBlur"]/100.0 : 1;
  glass.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
  glass.layer.cornerRadius=minimized?28.0:18.0;
  NSDictionary *cfg=@{@"mode":@(mode),@"top":@(atTop),@"padStyle":@(mode<4?0:ON(padOnly)?2:ON(floatPad)?1:0),@"lock":@(locked),@"fn":@(ON(fn)),@"avoid":@(ON(avoid)),@"sound":@(ON(sound)),@"mini":@(minimized),@"glass":@(frosted),@"dark":@(dark)};
@@ -796,7 +798,7 @@ static double padScaleForLevel(NSInteger lv){
  else if([sender isKindOfClass:NSSegmentedControl.class])lv=((NSSegmentedControl*)sender).selectedSegment;
  if(lv<0)lv=0;if(lv>4)lv=4;
  [D setInteger:lv forKey:@"padSpeed"];
- if(prefs.visible&&![sender isKindOfClass:NSSegmentedControl.class])[self settings:nil];
+ if(prefs.visible)[self settings:nil];
 }
 -(void)padBtnLeftMove:(CGPoint)delta{
  if(!leftBtnDown)return;
@@ -1017,7 +1019,7 @@ static double padScaleForLevel(NSInteger lv){
  void (^add)(NSString*,SEL,NSString*,BOOL)=^(NSString*t,SEL a,NSString*k,BOOL on){
   NSMenuItem*j=[m addItemWithTitle:t action:a keyEquivalent:@""];j.target=self;j.representedObject=k;j.state=on;
  };
- [m addItemWithTitle:[NSString stringWithFormat:@"Native 14 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
+ [m addItemWithTitle:[NSString stringWithFormat:@"Native 15 · %@ · %@",ready?@"界面就绪":@"界面未就绪",AXIsProcessTrusted()?@"已授权":@"需辅助功能授权"] action:nil keyEquivalent:@""];
  add(panel.visible&&!minimized&&!behind?@"隐藏键盘":@"显示键盘",@selector(toggle:),nil,NO);
  add(minimized?@"从悬浮球展开":@"缩成悬浮球",@selector(toggleBall:),nil,minimized);
  add(@"锁定键盘",@selector(pin:),nil,locked);
@@ -1090,23 +1092,43 @@ static double padScaleForLevel(NSInteger lv){
 -(void)access:(id)s{openURL(@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");}
 -(void)track:(id)s{openURL(@"x-apple.systempreferences:com.apple.preference.trackpad");}
 -(void)opacity:(NSSlider*)s{panel.alphaValue=s.doubleValue;[D setDouble:s.doubleValue forKey:@"alpha"];}
+-(void)glassChanged:(NSSlider*)slider{
+ [D setInteger:slider.integerValue forKey:slider.identifier];
+ NSTextField *value=(NSTextField*)[slider.superview viewWithTag:slider.tag+10];
+ value.stringValue=[NSString stringWithFormat:@"%ld%%",(long)slider.integerValue];
+ if([slider.identifier isEqual:@"glassBlur"])glass.alphaValue=slider.integerValue/100.0;
+ else [kbView setNeedsDisplay:YES];
+}
 -(void)settings:(id)s{
  if(!prefs)prefs=[self window:@"NotAKeyboard 设置" width:620 height:676];
  NSView*v=prefs.contentView;for(NSView*x in v.subviews.copy)[x removeFromSuperview];
  NSArray *items=@[@[@"login",@"登录后启动"],@[@"avoid",@"自动避让输入框"],@[@"fn",@"显示 F1 – F12 功能键行（26 键）"],@[@"sound",@"按键音"],@[@"closeOther",@"关闭其他软键盘"]];
- int y=580;
+ int y=628;
  for(NSArray*a in items){
   NSSwitch*w=[[NSSwitch alloc]initWithFrame:NSMakeRect(540,y,52,30)];w.identifier=a[0];w.state=[a[0] isEqual:@"login"]?SMAppService.mainAppService.status==SMAppServiceStatusEnabled:[D boolForKey:a[0]];w.target=self;w.action=@selector(change:);[v addSubview:w];
-  NSTextField*l=[NSTextField labelWithString:a[1]];l.font=[NSFont systemFontOfSize:16];l.frame=NSMakeRect(25,y+3,500,24);[v addSubview:l];y-=44;
+  NSTextField*l=[NSTextField labelWithString:a[1]];l.font=[NSFont systemFontOfSize:16];l.frame=NSMakeRect(25,y+3,500,24);[v addSubview:l];y-=40;
  }
  NSTextField *thLbl=[NSTextField labelWithString:@"键盘外观"];thLbl.font=[NSFont systemFontOfSize:16];thLbl.frame=NSMakeRect(25,y+2,130,24);[v addSubview:thLbl];
  NSSegmentedControl *thSeg=[NSSegmentedControl segmentedControlWithLabels:@[@"跟随系统",@"浅色",@"深色",@"毛玻璃"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(setThemeMode:)];
- thSeg.frame=NSMakeRect(170,y,422,28);thSeg.selectedSegment=MAX(0,MIN(3,[D integerForKey:@"theme"]));[v addSubview:thSeg];y-=44;
+ thSeg.frame=NSMakeRect(170,y,422,28);thSeg.selectedSegment=MAX(0,MIN(3,[D integerForKey:@"theme"]));[v addSubview:thSeg];y-=40;
  NSTextField *spdLbl=[NSTextField labelWithString:@"触摸板灵敏度"];spdLbl.font=[NSFont systemFontOfSize:16];spdLbl.frame=NSMakeRect(25,y+2,130,24);[v addSubview:spdLbl];
  NSSegmentedControl *seg=[NSSegmentedControl segmentedControlWithLabels:@[@"极慢",@"较慢",@"标准",@"较快",@"极快"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(setPadSpeed:)];
- seg.frame=NSMakeRect(170,y,422,28);seg.selectedSegment=MAX(0,MIN(4,[D integerForKey:@"padSpeed"]));[v addSubview:seg];y-=44;
+ seg.frame=NSMakeRect(170,y,422,28);seg.selectedSegment=MAX(0,MIN(4,[D integerForKey:@"padSpeed"]));[v addSubview:seg];y-=40;
  NSTextField *opLbl=[NSTextField labelWithString:@"键盘不透明度"];opLbl.font=[NSFont systemFontOfSize:16];opLbl.frame=NSMakeRect(25,y+2,130,24);[v addSubview:opLbl];
  NSSlider*sl=[NSSlider sliderWithValue:panel.alphaValue minValue:.55 maxValue:1 target:self action:@selector(opacity:)];sl.frame=NSMakeRect(170,y+1,422,26);[v addSubview:sl];y-=40;
+ if([D integerForKey:@"theme"]==3){
+  NSInteger i=0;
+  for(NSString *key in @[@"glassBlur",@"glassClear"]){
+   NSTextField *label=[NSTextField labelWithString:i?@"玻璃透明度":@"模糊强度"];
+   label.font=[NSFont systemFontOfSize:16];label.frame=NSMakeRect(25,y+2,130,24);[v addSubview:label];
+   NSSlider *slider=[NSSlider sliderWithValue:[D integerForKey:key] minValue:0 maxValue:100 target:self action:@selector(glassChanged:)];
+   slider.continuous=YES;slider.identifier=key;slider.tag=300+i;slider.frame=NSMakeRect(170,y,362,26);
+   [slider setAccessibilityLabel:label.stringValue];[v addSubview:slider];
+   NSTextField *percent=[NSTextField labelWithString:[NSString stringWithFormat:@"%ld%%",(long)slider.integerValue]];
+   percent.tag=slider.tag+10;percent.alignment=NSTextAlignmentRight;percent.frame=NSMakeRect(535,y+3,55,22);
+   [v addSubview:percent];y-=38;i++;
+  }
+ }
  NSArray*notes=@[@"九键采用 Rime + 雾凇拼音引擎，自动学习词频；自定义短语位于 Application Support/NotAKeyboardNative/rime/custom_phrase_t9.txt。",(physical&&!ignorePhysical)?@"已连接实体键盘 · 仅允许手动打开":@"蓝牙或磁吸键盘接入时解除锁定并收起。",@"始终保留 macOS 系统键盘。横竖屏分别记忆布局、悬浮位置与悬浮球位置。"];
  for(NSString*t in notes){NSTextField*l=[NSTextField labelWithString:t];l.textColor=NSColor.secondaryLabelColor;l.font=[NSFont systemFontOfSize:12.5];l.frame=NSMakeRect(25,y+2,575,20);[v addSubview:l];y-=26;}
  NSArray *row1N=@[@"打开自定义词库",@"重载词库",@"恢复键盘尺寸"];
@@ -1121,7 +1143,7 @@ static double padScaleForLevel(NSInteger lv){
 -(void)secure:(NSNotification*)n{sessionLocked=YES;[self watchEditor];[self hide];}
 -(void)awake:(NSNotification*)n{sessionLocked=NO;[self watchEditor];[self checkHardware];}
 -(void)applicationDidFinishLaunching:(NSNotification*)note{
- [D registerDefaults:@{@"avoid":@YES,@"fn":@YES,@"alpha":@1,@"L":@1,@"P":@1,@"padSpeed":@2}];
+ [D registerDefaults:@{@"avoid":@YES,@"fn":@YES,@"alpha":@1,@"L":@1,@"P":@1,@"padSpeed":@2,@"glassBlur":@82,@"glassClear":@65}];
  fingers=[NSMutableDictionary new];
  nativeRole=[NSMutableDictionary new];
  ioQueue=dispatch_queue_create("com.vamlzy.notakeyboard.io",DISPATCH_QUEUE_SERIAL);

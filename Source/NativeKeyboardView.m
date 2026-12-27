@@ -65,6 +65,7 @@
     BOOL _sound;
     BOOL _minimized;
     BOOL _dark, _glass;
+    CGFloat _clarity;
     BOOL _ballActive;
     BOOL _padLeftPressed;
     BOOL _padRightPressed;
@@ -1072,11 +1073,26 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         for (KBTouch *t in _touches.allValues) if (t.spaceMoved) { spaceCursor = YES; break; }
     }
 
+    BOOL glassTile = _glass && !it.active && !it.isCand && it.style != KBKeyStyleReturn
+        && it.style != KBKeyStyleAccent && ![it.kid isEqual:@"sleep"];
     // Background & shadow
     if (it.isCand && !it.active && !pressed && ![it.kid isEqual:@"prev"] && ![it.kid isEqual:@"next"] && !_expanded) {
         // Clean flat candidate item in strip
     } else if (pressed || sticky || spaceCursor || (it.isSelToggle && it.active)) {
         fillRoundRect(nil, r, rad, th.pressedBg);
+    } else if (glassTile) {
+        CGFloat milk = 1-_clarity;
+        NSColor *top=[NSColor colorWithWhite:1 alpha:.25+.38*milk];
+        NSColor *bottom=[NSColor colorWithSRGBRed:.94 green:.97 blue:1 alpha:.14+.36*milk];
+        // Restrict shadow to the lower edge so the key face transmits the wallpaper.
+        [NSGraphicsContext saveGraphicsState];
+        NSBezierPath *cut=[NSBezierPath bezierPathWithRect:CGRectInset(r,-3,-3)];
+        [cut appendBezierPath:[NSBezierPath bezierPathWithRoundedRect:r xRadius:rad yRadius:rad]];
+        cut.windingRule=NSEvenOddWindingRule;[cut addClip];
+        fillRoundRect(nil,CGRectOffset(r,0,1.4),rad,[NSColor colorWithWhite:0 alpha:.10]);
+        [NSGraphicsContext restoreGraphicsState];
+        fillGradRoundRect(nil,r,rad,top,bottom);
+        strokeRoundRect(r,rad,[NSColor colorWithWhite:1 alpha:.63],.85);
     } else if (it.isPill) {
         fillRoundRect(nil, r, rad, it.active ? th.pillPrimaryBg : th.pillBg);
     } else if (it.isIcon) {
@@ -1127,6 +1143,8 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         fg = th.utilText;
     }
 
+    if(glassTile && !pressed && !sticky && !spaceCursor && !it.dim && it.style!=KBKeyStyleSyllable)
+        fg=[NSColor colorWithSRGBRed:.045 green:.105 blue:.20 alpha:1];
     // Draw content
     if (spaceCursor) {
         [self drawCenteredText:@"◀ 光标 ▶" inRect:r font:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold] color:NSColor.whiteColor];
@@ -1248,8 +1266,14 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
     // Panel surface (semi-transparent over NSVisualEffectView for real frosted glass)
     CGContextClearRect(ctx,dirtyRect);
     CGFloat panelRad = 18;
-    fillRoundRect(ctx, b, panelRad, _glass ? [NSColor colorWithWhite:1 alpha:0.06] : th.panelBg);
-    if (panelRad > 0) strokeRoundRect(b, panelRad, th.panelBorder, 1.0);
+    _clarity=[NSUserDefaults.standardUserDefaults doubleForKey:@"glassClear"]/100.0;
+    if(_glass){
+        CGFloat veil=.13+.49*(1-_clarity);
+        fillGradRoundRect(ctx,b,panelRad,[NSColor colorWithWhite:1 alpha:veil+.09],
+            [NSColor colorWithSRGBRed:.84 green:.90 blue:1 alpha:veil]);
+        strokeRoundRect(b,panelRad,[NSColor colorWithWhite:1 alpha:.83],1.15);
+    } else fillRoundRect(ctx,b,panelRad,th.panelBg);
+    if (!_glass && panelRad > 0) strokeRoundRect(b, panelRad, th.panelBorder, 1.0);
 
     // Center grip bar in top bar
     if ((_mode >= 4 || _padStyle == 2) && b.size.width>=680) {
@@ -1276,7 +1300,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
 
     // Touchpad surface
     if (!CGRectIsEmpty(_padRect)) {
-        fillGradRoundRect(ctx, _padRect, 14, th.padBgTop, th.padBgBottom);
+        if(_glass) fillRoundRect(ctx,_padRect,14,[NSColor colorWithWhite:1 alpha:.16+.3*(1-_clarity)]); else fillGradRoundRect(ctx, _padRect, 14, th.padBgTop, th.padBgBottom);
         strokeRoundRect(_padRect, 14, th.padBorder, 1.2);
         CGRect touchArea = CGRectMake(_padRect.origin.x, _padRect.origin.y, _padRect.size.width, _padRect.size.height - _padLeftRect.size.height);
         [self drawTintedSymbol:@"cursorarrow" inRect:touchArea pt:24 weight:NSFontWeightMedium color:th.padText];
