@@ -54,14 +54,24 @@ static void key(NSString*k,NSArray*m,BOOL text){
 static id attr(AXUIElementRef e,NSString*k){
  CFTypeRef a=NULL;if(e)AXUIElementCopyAttributeValue(e,(__bridge CFStringRef)k,&a);return CFBridgingRelease(a);
 }
-// Invoke only the system dictation command in the front application's Edit menu.
-static BOOL pressDictation(void){
+static BOOL systemDictationEnabled(void){
+ NSUserDefaults *asst=[[NSUserDefaults alloc]initWithSuiteName:@"com.apple.assistant.support"];
+ id d1=[asst objectForKey:@"Dictation Enabled"];
+ if([d1 isKindOfClass:NSNumber.class])return [d1 boolValue];
+ NSUserDefaults *hit=[[NSUserDefaults alloc]initWithSuiteName:@"com.apple.HIToolbox"];
+ id d2=[hit objectForKey:@"AppleDictationAutoEnable"];
+ if([d2 isKindOfClass:NSNumber.class])return [d2 boolValue];
+ return YES;
+}
+// Invoke or query the system dictation command in the front application's Edit menu.
+// Returns 1 if Start Dictation, 2 if Stop/End Dictation, 0 if unavailable.
+static NSInteger invokeDictationMenu(BOOL queryOnly){
  pid_t pid=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
- if(pid<=0||pid==getpid())return NO;
+ if(pid<=0||pid==getpid())return 0;
  AXUIElementRef app=AXUIElementCreateApplication(pid);
- AXUIElementSetMessagingTimeout(app,.12);
+ AXUIElementSetMessagingTimeout(app,.35);
  id bar=attr(app,@"AXMenuBar");CFRelease(app);
- if(!bar)return NO;
+ if(!bar)return 0;
  for(id root in attr((__bridge AXUIElementRef)bar,@"AXChildren")){
   NSString *title=attr((__bridge AXUIElementRef)root,@"AXTitle");
   if(![@[@"编辑",@"編輯",@"Edit"] containsObject:title?:@""])continue;
@@ -71,13 +81,19 @@ static BOOL pressDictation(void){
     NSString *name=attr(item,@"AXTitle");
     if(!name.length)continue;
     name=[name stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"… ."]];
-    if(![@[@"开始听写",@"停止听写",@"结束听写",@"開始聽寫",@"停止聽寫",@"結束聽寫",@"Start Dictation",@"Stop Dictation",@"End Dictation"] containsObject:name])continue;
-    return AXUIElementPerformAction(item,kAXPressAction)==kAXErrorSuccess;
+    BOOL isStart=[@[@"开始听写",@"開始聽寫",@"Start Dictation"] containsObject:name];
+    BOOL isStop=[@[@"停止听写",@"结束听写",@"停止聽寫",@"結束聽寫",@"Stop Dictation",@"End Dictation"] containsObject:name];
+    if(!isStart&&!isStop)continue;
+    id en=attr(item,@"AXEnabled");
+    if(en&&![en boolValue])return -2;
+    if(queryOnly)return isStop?2:1;
+    return AXUIElementPerformAction(item,kAXPressAction)==kAXErrorSuccess?(isStop?2:1):0;
    }
   }
  }
- return NO; // Native F5 remains available as a user-configured shortcut.
+ return 0; // Native F5 remains available as a user-configured shortcut.
 }
+static BOOL pressDictation(void){return invokeDictationMenu(NO)>0;}
 static void prepareAX(void){
  NSRunningApplication*a=NSWorkspace.sharedWorkspace.frontmostApplication;
  if(!AXIsProcessTrusted()||!a||a.processIdentifier==getpid())return;
@@ -276,6 +292,11 @@ static BOOL hardware(void){
  __weak Surface *padSurface;
  NSUInteger probeToken;CGPoint dragPos;NSString *lastHit,*lastGesture;
  NSInteger mode;NSRect field;double recent;NSMutableDictionary *fingers;
+ NSInteger lastClipChange;
+ NSMutableArray<NSString*> *clipHistory,*clipPins;
+ BOOL dictating;
+ double lastDictateTime;
+ NSInteger ballZone;
 }
 @end
 static NSURL *loginAgentURL(void){
@@ -316,8 +337,8 @@ static NSURL *loginAgentURL(void){
  // Cross-fade the system backdrop only. Key labels stay fully legible.
  glass.alphaValue=frosted ? [D doubleForKey:@"glassBlur"]/100.0 : 1;
  glass.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
- glass.layer.cornerRadius=minimized?28.0:18.0;
- NSDictionary *cfg=@{@"mode":@(mode),@"top":@(atTop),@"padStyle":@(mode<4?0:ON(padOnly)?2:ON(floatPad)?1:0),@"lock":@(locked),@"fn":@(ON(fn)),@"avoid":@(ON(avoid)),@"sound":@(ON(sound)),@"mini":@(minimized),@"glass":@(frosted),@"dark":@(dark)};
+ glass.layer.cornerRadius=minimized?(ON(ballDictate)?24.0:28.0):18.0;
+ NSDictionary *cfg=@{@"mode":@(mode),@"top":@(atTop),@"padStyle":@(mode<4?0:ON(padOnly)?2:ON(floatPad)?1:0),@"lock":@(locked),@"fn":@(ON(fn)),@"avoid":@(ON(avoid)),@"sound":@(ON(sound)),@"mini":@(minimized),@"ballDictate":@(ON(ballDictate)),@"glass":@(frosted),@"dark":@(dark)};
  if([cfg isEqualToDictionary:lastCfg])return;
  lastCfg=cfg;
  [kbView applyConfig:cfg];
@@ -328,11 +349,11 @@ static NSURL *loginAgentURL(void){
  NSRect f=NSScreen.screens.firstObject.visibleFrame;
  portrait=f.size.height>f.size.width;
  if(minimized){
-  CGFloat s=56;
-  NSPoint pt=NSMakePoint(NSMaxX(f)-s-10,NSMidY(f)-s/2);
+  CGFloat bw=ON(ballDictate)?48:56,bh=ON(ballDictate)?92:56;
+  NSPoint pt=NSMakePoint(NSMaxX(f)-bw-10,NSMidY(f)-bh/2);
   NSString *saved=[D stringForKey:[self ballKey]];
   if(saved)pt=NSPointFromString(saved);
-  NSRect r=NSConstrainRect(NSMakeRect(pt.x,pt.y,s,s),f);
+  NSRect r=NSConstrainRect(NSMakeRect(pt.x,pt.y,bw,bh),f);
   [panel setFrame:r display:YES];[self refresh];
   return;
  }
@@ -393,6 +414,7 @@ static NSURL *loginAgentURL(void){
  [self releasePad];
  [rime resetState];
  [kbView clearComposition];
+ if(dictating){dictating=NO;[kbView setDictating:NO];}
  contextPending=NO;
  behind=NO;minimized=YES;ballTouchId=nil;ballMoved=NO;
  panel.level=NSFloatingWindowLevel+3;
@@ -407,6 +429,7 @@ static NSURL *loginAgentURL(void){
 -(void)screen:(id)n{[self place];}
 -(void)mode:(NSMenuItem*)m{minimized=NO;[rime resetState];[D setBool:NO forKey:@"padOnly"];[D setInteger:m.tag forKey:[self slot]];[self show];}
 -(void)hide{
+ if(dictating){dictating=NO;[kbView setDictating:NO];}
  contextPending=NO;clickSerial++;[self releasePad];[rime resetState];locked=NO;selected=NO;minimized=NO;behind=NO;ballTouchId=nil;panel.level=NSFloatingWindowLevel+3;[panel orderOut:nil];[fingers removeAllObjects];[kbView clearComposition];item.button.contentTintColor=nil;[self updateHealth];
 }
 -(void)show{
@@ -942,15 +965,38 @@ static double padScaleForLevel(NSInteger lv){
 }
 #pragma mark - NativeKeyboardDelegate
 
--(BOOL)kbDictate{return panel.visible&&!sessionLocked&&AXIsProcessTrusted()&&pressDictation();}
+-(NSInteger)kbDictate{
+ if(!panel.visible||sessionLocked||!AXIsProcessTrusted())return 0;
+ double now=NSProcessInfo.processInfo.systemUptime;
+ if(now-lastDictateTime<0.45)return 3;
+ if(!systemDictationEnabled()){
+  openURL(@"x-apple.systempreferences:com.apple.Keyboard-Settings.extension");
+  if(dictating){dictating=NO;[kbView setDictating:NO];}
+  return -1;
+ }
+ if(dictating){
+  NSInteger r=invokeDictationMenu(NO);
+  if(r==-2&&now-lastDictateTime<1.5)return 3;
+  lastDictateTime=now;
+  dictating=NO;[kbView setDictating:NO];
+  return 2;
+ }
+ NSInteger r=invokeDictationMenu(NO);
+ if(r==1){lastDictateTime=now;dictating=YES;[kbView setDictating:YES];return 1;}
+ if(r==2){lastDictateTime=now;dictating=NO;[kbView setDictating:NO];return 2;}
+ if(r==-2&&now-lastDictateTime<1.5)return 3;
+ return 0;
+}
 -(void)kbEmitKey:(NSString*)k mods:(NSArray<NSString*>*)mods isText:(BOOL)isText{
  if(!panel.visible||sessionLocked)return;
+ if(dictating){dictating=NO;[kbView setDictating:NO];}
  contextPending=NO;
  key(k,mods,isText);
 }
 -(NSDictionary*)kbRimeAction:(NSString*)op value:(NSString*)val index:(NSInteger)idx{
  RimeBridge *rb=[self ensureRime];
  if(!rb)return nil;
+ if(dictating){dictating=NO;[kbView setDictating:NO];}
  contextPending=NO;
  NSDictionary *res=nil;
  if([op isEqual:@"pick"])res=[rb selectCandidate:idx];
@@ -969,7 +1015,10 @@ static double padScaleForLevel(NSInteger lv){
 }
 -(void)kbToggleLock{[self pin:nil];}
 -(void)kbOpenSettings{[self settings:nil];}
--(void)kbToggleBall{if(minimized)[self exitBall];else [self enterBall];}
+-(void)kbToggleBall{
+ if(minimized)[self exitBall];
+ else{manualTime=NSProcessInfo.processInfo.systemUptime;clickSerial++;probeToken=0;selected=NO;locked=NO;[self enterBall];}
+}
 -(void)kbHide{
  if([self wantsBall]){manualTime=NSProcessInfo.processInfo.systemUptime;clickSerial++;probeToken=0;selected=NO;locked=NO;[self enterBall];}
  else [self hide];
@@ -1013,6 +1062,75 @@ static double padScaleForLevel(NSInteger lv){
 }
 -(void)kbSaveRecentSyms:(NSArray<NSString*>*)list{
  if(list)[D setObject:list forKey:@"recentSyms"];
+}
+-(void)syncClipboardView{
+ if(kbView)[kbView setClipboardHistory:clipHistory pinned:clipPins];
+}
+-(void)pollClipboard{
+ if(sessionLocked)return;
+ NSPasteboard *pb=NSPasteboard.generalPasteboard;
+ NSInteger cc=pb.changeCount;
+ if(cc==lastClipChange)return;
+ lastClipChange=cc;
+ NSArray<NSPasteboardType> *types=pb.types;
+ for(NSString *t in @[@"org.nspasteboard.ConcealedType",@"org.nspasteboard.TransientType",@"org.nspasteboard.AutoGeneratedType",@"com.agilebits.onepassword"]){
+  if([types containsObject:t])return;
+ }
+ NSString *bid=NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier?:@"";
+ if([bid isEqual:@"com.apple.keychainaccess"]||[bid isEqual:@"com.apple.Passwords"])return;
+ NSString *str=[pb stringForType:NSPasteboardTypeString];
+ if(![str isKindOfClass:NSString.class])return;
+ NSString *trimmed=[str stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+ if(!trimmed.length)return;
+ if(str.length>4096)str=[str substringToIndex:4096];
+ [clipHistory removeObject:str];
+ [clipHistory insertObject:str atIndex:0];
+ if(clipHistory.count>20)[clipHistory removeObjectsInRange:NSMakeRange(20,clipHistory.count-20)];
+ [self syncClipboardView];
+}
+-(void)kbRefreshClipboard{
+ [self pollClipboard];
+ AFTER(.15,[self pollClipboard];);
+}
+-(void)kbPasteClipboardText:(NSString*)text{
+ if(!panel.visible||sessionLocked||!text.length)return;
+ contextPending=NO;
+ if(text.length<=20&&[text rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location==NSNotFound){
+  key(text,nil,YES);
+ }else{
+  NSPasteboard *pb=NSPasteboard.generalPasteboard;
+  [pb clearContents];
+  [pb setString:text forType:NSPasteboardTypeString];
+  lastClipChange=pb.changeCount;
+  key(@"V",@[@"command"],NO);
+ }
+}
+-(void)kbClipboardTogglePin:(NSString*)text{
+ if(!text.length)return;
+ if([clipPins containsObject:text]){
+  [clipPins removeObject:text];
+  [kbView showToast:@"已取消置顶" duration:1.0];
+ }else{
+  [clipPins insertObject:text atIndex:0];
+  if(clipPins.count>30)[clipPins removeObjectsInRange:NSMakeRange(30,clipPins.count-30)];
+  [kbView showToast:@"已置顶到常用语" duration:1.0];
+ }
+ [D setObject:[clipPins copy] forKey:@"clipPins"];
+ [self syncClipboardView];
+}
+-(void)kbClipboardDelete:(NSString*)text fromPinned:(BOOL)pinned{
+ if(!text.length)return;
+ if(pinned){
+  [clipPins removeObject:text];
+  [D setObject:[clipPins copy] forKey:@"clipPins"];
+ }else{
+  [clipHistory removeObject:text];
+ }
+ [self syncClipboardView];
+}
+-(void)kbClipboardClearHistory{
+ [clipHistory removeAllObjects];
+ [self syncClipboardView];
 }
 -(void)kbPadLayoutChanged:(CGRect)pad left:(CGRect)left right:(CGRect)right soloBtn:(CGRect)soloBtn resize:(CGRect)resize{
  padRect=pad;padLeftRect=left;padRightRect=right;padSoloBtnRect=soloBtn;padResizeRect=resize;
@@ -1123,6 +1241,7 @@ static double padScaleForLevel(NSInteger lv){
  }
  thRoot.submenu=thMenu;
  add(@"默认悬浮球（收起时保留）",@selector(change:),@"defaultBall",ON(defaultBall));
+ add(@"悬浮球显示听写键（双键胶囊）",@selector(change:),@"ballDictate",ON(ballDictate));
  add(@"自动避让输入框",@selector(change:),@"avoid",ON(avoid));
  add(@"显示功能键行（26 键）",@selector(change:),@"fn",ON(fn));
  add(@"关闭其他软键盘",@selector(change:),@"closeOther",ON(closeOther));
@@ -1168,10 +1287,10 @@ static double padScaleForLevel(NSInteger lv){
  else [kbView setNeedsDisplay:YES];
 }
 -(void)settings:(id)s{
- if(!prefs)prefs=[self window:@"NotAKeyboard 设置" width:620 height:716];
+ if(!prefs)prefs=[self window:@"NotAKeyboard 设置" width:620 height:756];
  NSView*v=prefs.contentView;for(NSView*x in v.subviews.copy)[x removeFromSuperview];
- NSArray *items=@[@[@"login",@"登录后启动"],@[@"defaultBall",@"默认悬浮球（收起时保留悬浮球，防止键盘消失）"],@[@"avoid",@"自动避让输入框"],@[@"fn",@"显示 F1 – F12 功能键行（26 键）"],@[@"sound",@"按键音"],@[@"closeOther",@"关闭其他软键盘"]];
- int y=668;
+ NSArray *items=@[@[@"login",@"登录后启动"],@[@"defaultBall",@"默认悬浮球（收起时保留悬浮球，防止键盘消失）"],@[@"ballDictate",@"悬浮球显示听写键（竖排双键胶囊）"],@[@"avoid",@"自动避让输入框"],@[@"fn",@"显示 F1 – F12 功能键行（26 键）"],@[@"sound",@"按键音"],@[@"closeOther",@"关闭其他软键盘"]];
+ int y=708;
  for(NSArray*a in items){
   NSSwitch*w=[[NSSwitch alloc]initWithFrame:NSMakeRect(540,y,52,30)];w.identifier=a[0];w.state=[a[0] isEqual:@"login"]?[[NSFileManager defaultManager] fileExistsAtPath:loginAgentURL().path]:[D boolForKey:a[0]];w.target=self;w.action=@selector(change:);[v addSubview:w];
   NSTextField*l=[NSTextField labelWithString:a[1]];l.font=[NSFont systemFontOfSize:16];l.frame=NSMakeRect(25,y+3,500,24);[v addSubview:l];y-=40;
@@ -1211,7 +1330,7 @@ static double padScaleForLevel(NSInteger lv){
 -(void)secure:(NSNotification*)n{sessionLocked=YES;probeToken=0;[mt stop];guardingPress=NO;closeRightDevice();[kbView cancelAllTouches];[self watchEditor];[self hide];}
 -(void)awake:(NSNotification*)n{if(!sessionLocked)return;sessionLocked=NO;if(!ON(disableMT))[mt start];startRightDevice();if(ON(closeOther))[self syncOther:YES];[self watchEditor];[self checkHardware];AFTER(.25,if([self wantsBall]&&!self->panel.visible)[self enterBall];);}
 -(void)applicationDidFinishLaunching:(NSNotification*)note{
- [D registerDefaults:@{@"defaultBall":@YES,@"avoid":@YES,@"fn":@YES,@"alpha":@1,@"L":@1,@"P":@1,@"padSpeed":@2,@"glassBlur":@82,@"glassClear":@65}];
+ [D registerDefaults:@{@"defaultBall":@YES,@"ballDictate":@YES,@"avoid":@YES,@"fn":@YES,@"alpha":@1,@"L":@1,@"P":@1,@"padSpeed":@2,@"glassBlur":@82,@"glassClear":@65}];
  fingers=[NSMutableDictionary new];
  nativeRole=[NSMutableDictionary new];
  ioQueue=dispatch_queue_create("com.vamlzy.notakeyboard.io",DISPATCH_QUEUE_SERIAL);
@@ -1230,6 +1349,15 @@ static double padScaleForLevel(NSInteger lv){
  kbView.delegate=self;
  NSArray *rec=[D arrayForKey:@"recentSyms"];
  if(rec.count)[kbView setRecentSymbols:rec];
+ clipHistory=[NSMutableArray new];
+ clipPins=[NSMutableArray new];
+ NSArray *savedPins=[D arrayForKey:@"clipPins"];
+ if([savedPins isKindOfClass:NSArray.class]){
+  for(id x in savedPins)if([x isKindOfClass:NSString.class]&&clipPins.count<30)[clipPins addObject:x];
+ }
+ lastClipChange=NSPasteboard.generalPasteboard.changeCount-1;
+ [self pollClipboard];
+ [self syncClipboardView];
  [panel.contentView addSubview:kbView];
  Surface *surface=[[Surface alloc]initWithFrame:panel.contentView.bounds];padSurface=surface;surface.autoresizingMask=kbView.autoresizingMask;
  Fingers *g=[[Fingers alloc]initWithTarget:nil action:nil];g.allowedTouchTypes=NSTouchTypeMaskDirect;g.delaysPrimaryMouseButtonEvents=YES;[surface addGestureRecognizer:g];[panel.contentView addSubview:surface];
@@ -1261,7 +1389,8 @@ static double padScaleForLevel(NSInteger lv){
    NSPoint screenPt=[a->panel convertPointToScreen:NSMakePoint(n.x,a->panel.frame.size.height-n.y)];
    if([p isEqual:@"down"]){
     a->ballTouchId=tid;a->ballDragStart=screenPt;a->ballStartOrigin=a->panel.frame.origin;a->ballMoved=NO;
-    [a->kbView setBallActive:YES];
+    a->ballZone=(ON(ballDictate)&&n.y>=a->panel.frame.size.height*0.5)?2:1;
+    [a->kbView setBallActiveZone:a->ballZone];
    }else if([a->ballTouchId isEqual:tid]){
     if([p isEqual:@"move"]){
      double dx=screenPt.x-a->ballDragStart.x,dy=screenPt.y-a->ballDragStart.y;
@@ -1272,10 +1401,16 @@ static double padScaleForLevel(NSInteger lv){
       [a->panel setFrameOrigin:r.origin];
      }
     }else{
-     a->ballTouchId=nil;
-     [a->kbView setBallActive:NO];
+     NSInteger z=a->ballZone;
+     a->ballTouchId=nil;a->ballZone=0;
+     [a->kbView setBallActiveZone:0];
      if([p isEqual:@"up"]&&!a->ballMoved){
-      [a exitBall];
+      if(z==2&&ON(ballDictate)){
+       if(ON(sound))[a kbPlaySound];
+       [a kbDictate];
+      }else{
+       [a exitBall];
+      }
      }else{
       NSRect f=NSScreen.screens.firstObject.visibleFrame,r=a->panel.frame;
       if(r.origin.x-f.origin.x<48)r.origin.x=f.origin.x+10;
@@ -1369,14 +1504,16 @@ static double padScaleForLevel(NSInteger lv){
  dispatch_source_set_event_handler(termSrc,^{[weak syncOther:NO];[NSApp terminate:nil];});
  dispatch_resume(termSrc);
  // Accessory input sources can be reselected without changing the current layout.
- [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer *timer){
+ NSTimer *bgTimer=[NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer *timer){
   App *a=weak;if(!a){[timer invalidate];return;}
   if(a->sessionLocked)return;
+  [a pollClipboard];
   BOOL trust=AXIsProcessTrusted();
   if(trust!=a->lastTrust)[a updateHealth];
   else if(trust&&ON(closeOther))[a syncOther:YES];
   else if(!trust&&ON(restoreErhai))[a syncOther:NO];
  }];
+ bgTimer.tolerance=0.5;
  [NSDistributedNotificationCenter.defaultCenter addObserverForName:(__bridge NSString*)kTISNotifySelectedKeyboardInputSourceChanged object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if(ON(closeOther))[weak syncOther:YES];}];
  [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"AppleInterfaceThemeChangedNotification" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){[weak refresh];}];
  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(screen:) name:NSApplicationDidChangeScreenParametersNotification object:nil];
