@@ -267,6 +267,7 @@ static BOOL hardware(void){
  IONotificationPortRef ioPort;
  io_object_t coverNotif;
  NSDictionary *lastCfg;
+ dispatch_source_t termSrc;
  AXObserverRef obs;pid_t observed; double lastTap,focusTime;NSPoint tapPoint;BOOL directTap;
  PadClient *mt; BOOL nativeSequence; NSPoint lastPadPoint; double lastPadDown;
  pid_t menuPID;
@@ -285,7 +286,7 @@ static NSURL *loginAgentURL(void){
 -(NSString*)frameName{return [NSString stringWithFormat:@"%@%ld%@",[self slot],(long)mode,mode<4?@"":ON(padOnly)?@"only":ON(floatPad)?@"plus":@""];}
 -(void)updateHealth{
  BOOL trust=AXIsProcessTrusted();
- if(trust!=lastTrust){lastTrust=trust;if(trust&&ON(closeOther))[self syncOther:YES];[self watchEditor];if(prefs.visible)[self settings:nil];}
+ if(trust!=lastTrust){lastTrust=trust;[self syncOther:(trust&&ON(closeOther))];[self watchEditor];if(prefs.visible)[self settings:nil];}
  NSString *state=[NSString stringWithFormat:@"B22-Native ready=%d ax=%d hardware=%d visible=%d field=%d source=%@ auto=%d bypass=%d",ready,trust,physical,panel.visible,selected,sourceKind,YES,ignorePhysical];
  if(![[D stringForKey:@"health"] isEqual:state])[D setObject:state forKey:@"health"];
 }
@@ -411,31 +412,41 @@ static NSURL *loginAgentURL(void){
  [self place];[panel orderFrontRegardless];[self refresh];
 }
 -(void)syncOther:(BOOL)suppress {
- if(sessionLocked || (suppress && (!ready || !AXIsProcessTrusted() || !ON(closeOther))))return;
+ if(sessionLocked)return;
+ BOOL canSuppress=suppress&&ready&&AXIsProcessTrusted()&&ON(closeOther);
  NSDictionary *filter=@{(__bridge id)kTISPropertyBundleID:@"org.erhai.inputmethod.touchkeyboard"};
  NSArray *list=CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)filter,true));
  TISInputSourceRef src=(__bridge TISInputSourceRef)list.firstObject;
  if(!src){[D setObject:@"未找到 Erhai 输入源" forKey:@"otherKeyboardStatus"];return;}
  BOOL enabled=[(__bridge NSNumber*)TISGetInputSourceProperty(src,kTISPropertyInputSourceIsEnabled) boolValue];
- BOOL selected=[(__bridge NSNumber*)TISGetInputSourceProperty(src,kTISPropertyInputSourceIsSelected) boolValue];
- if(suppress){
-  if(!enabled){[D setObject:@"已关闭" forKey:@"otherKeyboardStatus"];return;}
-  // Select an available ASCII source before disabling the Erhai input method.
-  if(selected){
+ BOOL isSelected=[(__bridge NSNumber*)TISGetInputSourceProperty(src,kTISPropertyInputSourceIsSelected) boolValue];
+ if(canSuppress){
+  if(!enabled&&!isSelected){[D setObject:@"已关闭" forKey:@"otherKeyboardStatus"];return;}
+  // Always deselect the palette before disabling so macOS never leaves it stuck in (en=0, sel=1).
+  if(isSelected){
+   TISDeselectInputSource(src);
    NSDictionary *abc=@{(__bridge id)kTISPropertyInputSourceID:@"com.apple.keylayout.ABC"};
    NSArray *layouts=CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)abc,false));
    if(layouts.count)TISSelectInputSource((__bridge TISInputSourceRef)layouts.firstObject);
   }
   [D setBool:YES forKey:@"restoreErhai"];
-  OSStatus result=TISDisableInputSource(src);
+  OSStatus result=enabled?TISDisableInputSource(src):noErr;
   if(result){
    [D removeObjectForKey:@"restoreErhai"];
    [D setObject:[NSString stringWithFormat:@"系统拒绝关闭 Erhai（%d）",(int)result] forKey:@"otherKeyboardStatus"];
   }else [D setObject:@"已关闭 Erhai 键盘" forKey:@"otherKeyboardStatus"];
- }else if(ON(restoreErhai)){
+ }else if(ON(restoreErhai)||!enabled){
+  // Fail-safe: whenever AX permission is missing (re-auth), closeOther is off, or quitting,
+  // cleanly restore ErhaiTouchKeyboard so the user is never locked out of typing their password.
+  if(isSelected&&!enabled)TISDeselectInputSource(src);
   OSStatus result=TISEnableInputSource(src);
-  if(!result){[D removeObjectForKey:@"restoreErhai"];[D setObject:@"已恢复 Erhai 键盘" forKey:@"otherKeyboardStatus"];}
-  else [D setObject:[NSString stringWithFormat:@"恢复失败（%d）",(int)result] forKey:@"otherKeyboardStatus"];
+  if(!result){
+   [D removeObjectForKey:@"restoreErhai"];
+   [D setObject:@"已恢复 Erhai 键盘" forKey:@"otherKeyboardStatus"];
+   if(!physical&&[NSFileManager.defaultManager isExecutableFileAtPath:@"/opt/erhai/libexec/erhai-osk"]){
+    [NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/opt/erhai/libexec/erhai-osk"] arguments:@[@"--once"] error:nil terminationHandler:nil];
+   }
+  }else [D setObject:[NSString stringWithFormat:@"恢复失败（%d）",(int)result] forKey:@"otherKeyboardStatus"];
  }
 }
 -(void)applicationWillTerminate:(NSNotification*)n{
@@ -1327,12 +1338,21 @@ static double padScaleForLevel(NSInteger lv){
  [self watchEditor];
  lastTrust=AXIsProcessTrusted();
  [self updateHealth];
- [self syncOther:ON(closeOther)];
+ [self syncOther:(lastTrust&&ON(closeOther))];
  [self setupHardwareWatch];
+ // Cleanly restore Erhai keyboard even on SIGTERM (e.g. pkill / upgrade).
+ signal(SIGTERM,SIG_IGN);
+ termSrc=dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL,SIGTERM,0,dispatch_get_main_queue());
+ dispatch_source_set_event_handler(termSrc,^{[weak syncOther:NO];[NSApp terminate:nil];});
+ dispatch_resume(termSrc);
  // Accessory input sources can be reselected without changing the current layout.
  [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer *timer){
   App *a=weak;if(!a){[timer invalidate];return;}
-  if(!a->sessionLocked&&ON(closeOther))[a syncOther:YES];
+  if(a->sessionLocked)return;
+  BOOL trust=AXIsProcessTrusted();
+  if(trust!=a->lastTrust)[a updateHealth];
+  else if(trust&&ON(closeOther))[a syncOther:YES];
+  else if(!trust&&ON(restoreErhai))[a syncOther:NO];
  }];
  [NSDistributedNotificationCenter.defaultCenter addObserverForName:(__bridge NSString*)kTISNotifySelectedKeyboardInputSourceChanged object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if(ON(closeOther))[weak syncOther:YES];}];
  [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"AppleInterfaceThemeChangedNotification" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){[weak refresh];}];
