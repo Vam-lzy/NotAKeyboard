@@ -1,10 +1,38 @@
 # NotAKeyboard
 
-**V0.2 · macOS ARM64 · Build 22**
+**V0.2 增强版 · macOS ARM64**
 
-为一加平板 2 Pro 的 Erhai macOS 环境设计的触控键盘。支持标准、分离和悬浮布局，26 键与九键拼音，触摸板、快捷键、中文候选及外观设置。其他平板暂未测试。
+为一加平板 2 Pro 的 Erhai macOS 环境设计的触控键盘（基于 [Vam-lzy/NotAKeyboard](https://github.com/Vam-lzy/NotAKeyboard) 持续增强）。支持标准、分离和悬浮布局，26 键与九键拼音（内置 Rime + 雾凇词库），触摸板、桌面快捷键、剪贴板历史与常用语置顶、语音听写、中文候选及外观设置。其他平板暂未测试。
 
-[下载 V0.2 DMG](https://github.com/Vam-lzy/NotAKeyboard/releases/download/v0.2/NotAKeyboard-V0.2-arm64.dmg) · [已知问题](KNOWN-ISSUES.md) · [提交问题](https://github.com/Vam-lzy/NotAKeyboard/issues)
+[源码仓库](https://github.com/kuashan/NotAKeyboard) · [已知问题](KNOWN-ISSUES.md) · [上游项目](https://github.com/Vam-lzy/NotAKeyboard)
+
+## 让 AI 助手一键编译安装（推荐）
+
+无需等待预编译 DMG，直接把下面这句话发给你的 AI 编程助手（如 Antigravity、Claude Code、Cursor 等），让它在本机拉取源码并完成编译安装：
+
+```text
+请帮我从 https://github.com/kuashan/NotAKeyboard 克隆最新代码到 ~/Documents/NotAKeyboard，运行 bash Source/build.sh 编译生成 NotAKeyboardNative.app，干净退出旧版进程后替换安装到 /Applications/NotAKeyboard.app 并启动；最后提醒我在系统设置中完成辅助功能授权。
+```
+
+## 本版新增与优化
+
+- **工具栏与九键布局去重**：移除顶栏与九键快捷栏中的重复按钮，精简九键底排并加宽空格键，减少误触。
+- **语音听写增强**：
+  - 顶栏新增显式 `🎤` 听写按钮（9 键与 26 键通用，长按空格 0.65 秒听写继续保留）；
+  - 听写中显示红色高亮波形图标（`waveform`），支持手动再次点击结束，带防连点抖动；
+  - 若检测到系统听写未开启，点击时自动打开「系统设置 → 键盘」。
+- **竖排双键悬浮胶囊（可自主开关）**：
+  - 默认收起为悬浮球，并可在「设置 / 菜单栏」自由开关 **「悬浮球显示听写键（竖排双键胶囊）」**；
+  - 开启后为 `48×92` 竖排贴边胶囊（上半 `⌨️` 展开键盘，下半 `🎤` 一键启停听写，任意拖动贴边），关闭则切回 `56×56` 单圆球。
+- **低功耗剪贴板历史 + 常用语置顶**：
+  - 九键快捷栏与编辑层内置「剪贴板」面板，记录最近 20 条文本并支持一键置顶常用语；
+  - 复用现有后台定时器检查剪贴板变化（零新增定时器和线程），自动跳过密码管理器及系统密码/钥匙串敏感内容。
+- **桌面高频快捷键与扩充符号**：
+  - 编辑层补充 macOS 高频一键快捷键：**查找（`⌘F`）、新标签（`⌘T`）、关标签（`⌘W`）、切应用（`⌘⇥`）**；
+  - 扩充中文、英文及数学/标记符号表，常用成对标点（`（）`、`《》`、`“”`、`「」`、`""`、`()`、`[]` 等）点击后自动成对上屏并光标回中。
+- **稳定性与细节优化**：
+  - 26 键默认显示小写字母并随 `Shift` / `Caps` 动态切换大小写；
+  - 增强防 Erhai 系统键盘锁死保护，异常退出或重新授权辅助功能时自动恢复系统键盘兜底。
 
 ## 实机截图
 
@@ -20,31 +48,24 @@
 
 ![毛玻璃外观设置](docs/glass-screenshot.png)
 
-## 安装
+## 手动源码编译安装
 
-下载并打开 DMG，将 NotAKeyboard.app 拖入 Applications。退出旧版后再打开新版，避免同时运行。建议先备份旧版。
+源码构建需要 macOS、Xcode 命令行工具和网络：
 
-**升级后需要删除旧的辅助功能授权并重新授权。** 先退出 NotAKeyboard，打开「系统设置 → 隐私与安全性 → 辅助功能」，选中旧的 NotAKeyboard 条目并移除。打开新安装的 NotAKeyboard，再在辅助功能列表中添加并开启权限，退出后重新打开应用。先在文本编辑中测试输入。保留系统辅助功能键盘作为备用。
+```sh
+git clone https://github.com/kuashan/NotAKeyboard.git ~/Documents/NotAKeyboard
+cd ~/Documents/NotAKeyboard
+bash Source/build.sh
+pkill -TERM -x NotAKeyboard 2>/dev/null || true
+rm -rf /Applications/NotAKeyboard.app
+ditto NotAKeyboardNative.app /Applications/NotAKeyboard.app
+open /Applications/NotAKeyboard.app
+```
 
-本版采用临时签名，未经 Apple 公证。校验值见发布页 SHA256SUMS。无需关闭系统安全防护。
+**安装或重新编译升级后需要更新辅助功能授权。** 先退出 NotAKeyboard，打开「系统设置 → 隐私与安全性 → 辅助功能」，选中旧的 NotAKeyboard 条目点 `-` 移除，再添加 `/Applications/NotAKeyboard.app` 并开启权限，退出后重新打开应用。先在文本编辑中测试输入，保留系统辅助功能键盘作为备用。
 
-Build 22 调整了登录后启动和关闭其他软键盘的实现。关闭操作仅针对 Erhai 输入源，系统辅助功能键盘仍保留。临时签名更新后可能需要重新授权。
-
-## 功能
-
-- 标准、分离和悬浮键盘，支持横竖屏布局
-- 26 键、九键拼音、候选词及中英文切换
-- Command、Option、Control、功能键和符号
-- 触摸板与键盘显示切换、锁定、睡眠和语音听写入口
-- 跟随系统、浅色、深色和毛玻璃外观
-- 锁屏登录布局实验面板，需通过系统辅助功能键盘使用，兼容性仍在验证
-
-## 参与开发
-
-欢迎 Fork 本仓库，在自己的分支修改并向 main 提交 Pull Request。请说明改动、测试环境及测试结果。涉及输入事件的改动请同时检查普通输入、右键菜单和实体键盘连接状态。
-
-源码构建需要 macOS、Xcode 命令行工具和网络。运行 `bash Source/build.sh`。依赖下载与校验见 `Source/fetch_deps.sh`。
+本版采用本地临时签名，未经 Apple 公证，无需关闭系统安全防护。依赖下载与校验见 `Source/fetch_deps.sh`。
 
 ## 致谢
 
-感谢 [@kuashan](https://github.com/kuashan) 对 AppKit 界面、Rime 九键输入、工具栏与长按交互的贡献。相关提交历史已保留，V0.2 在这些工作基础上继续适配和测试。另感谢 Rime、雾凇拼音及其依赖项目，许可见源码及第三方说明。
+本项目基于 [@Vam-lzy](https://github.com/Vam-lzy) 创建的 [NotAKeyboard](https://github.com/Vam-lzy/NotAKeyboard) 开发，感谢原作者的架构设计与持续维护；另感谢 Rime、雾凇拼音及其依赖项目，许可见源码及第三方说明。
