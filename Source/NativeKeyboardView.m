@@ -1226,24 +1226,39 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
     else if (it.label.length >= 3) { fs = MAX(12, MIN(17, MIN(r.size.height * 0.34, r.size.width * 0.24))); }
     else { fs = MAX(14, MIN(22, r.size.height * 0.44)); }
 
-    if (it.subLabel.length > 0) {
+    // Dynamic keycap display for 26-key letters (lowercase by default, uppercase when Shift ^ Caps)
+    // and number row shift symbols (!@#$%^&*()) when Shift is active.
+    NSString *dispLabel = it.label;
+    NSString *dispSub = it.subLabel;
+    if (it.style == KBKeyStyleNormal && !it.isCand && !it.isSymCell && it.kid.length == 1) {
+        unichar ch = [it.kid characterAtIndex:0];
+        if (ch >= 'A' && ch <= 'Z') {
+            BOOL upper = (!!_mods[@"⇧"] != !!_mods[@"⇪"]);
+            dispLabel = upper ? it.label : it.label.lowercaseString;
+        } else if (ch >= '0' && ch <= '9' && dispSub.length == 1 && _mods[@"⇧"]) {
+            dispLabel = it.subLabel;
+            dispSub = it.label;
+        }
+    }
+
+    if (dispSub.length > 0) {
         if (it.isCand || it.isSelToggle || [@[@"行首",@"行尾",@"⌫",@"⌦"] containsObject:it.kid]) {
             CGRect topR = CGRectMake(r.origin.x, r.origin.y + r.size.height * 0.1, r.size.width, r.size.height * 0.52);
             CGRect botR = CGRectMake(r.origin.x, r.origin.y + r.size.height * 0.58, r.size.width, r.size.height * 0.34);
-            [self drawCenteredText:it.label inRect:topR font:[NSFont systemFontOfSize:MIN(17, fs) weight:fw] color:fg];
-            [self drawCenteredText:it.subLabel inRect:botR font:[NSFont systemFontOfSize:MAX(10, MIN(12, r.size.height * 0.23)) weight:NSFontWeightRegular] color:(pressed || (it.isSelToggle && it.active) ? [NSColor colorWithWhite:1 alpha:0.85] : th.keySubText)];
+            [self drawCenteredText:dispLabel inRect:topR font:[NSFont systemFontOfSize:MIN(17, fs) weight:fw] color:fg];
+            [self drawCenteredText:dispSub inRect:botR font:[NSFont systemFontOfSize:MAX(10, MIN(12, r.size.height * 0.23)) weight:NSFontWeightRegular] color:(pressed || (it.isSelToggle && it.active) ? [NSColor colorWithWhite:1 alpha:0.85] : th.keySubText)];
         } else if (it.style == KBKeyStyleMod && r.size.width >= 68) {
-            [self drawCenteredText:[NSString stringWithFormat:@"%@ %@", it.label, it.subLabel] inRect:r font:[NSFont systemFontOfSize:MAX(11, MIN(13.5, r.size.height * 0.28)) weight:NSFontWeightMedium] color:fg];
+            [self drawCenteredText:[NSString stringWithFormat:@"%@ %@", dispLabel, dispSub] inRect:r font:[NSFont systemFontOfSize:MAX(11, MIN(13.5, r.size.height * 0.28)) weight:NSFontWeightMedium] color:fg];
         } else {
             // Superscript at top-right (T9 digits 1-9, number row !@#)
-            [self drawCenteredText:it.label inRect:CGRectOffset(r, 0, r.size.height * 0.06) font:[NSFont systemFontOfSize:fs weight:fw] color:fg];
+            [self drawCenteredText:dispLabel inRect:CGRectOffset(r, 0, r.size.height * 0.06) font:[NSFont systemFontOfSize:fs weight:fw] color:fg];
             NSFont *sf = [NSFont systemFontOfSize:MAX(9.5, MIN(12, r.size.height * 0.24)) weight:NSFontWeightMedium];
             NSDictionary *sa = @{NSFontAttributeName: sf, NSForegroundColorAttributeName: (pressed ? [NSColor colorWithWhite:1 alpha:0.85] : th.keySubText)};
-            CGSize ssz = [it.subLabel sizeWithAttributes:sa];
-            [it.subLabel drawAtPoint:CGPointMake(CGRectGetMaxX(r) - ssz.width - MAX(4, r.size.width * 0.08), r.origin.y + MAX(2, r.size.height * 0.07)) withAttributes:sa];
+            CGSize ssz = [dispSub sizeWithAttributes:sa];
+            [dispSub drawAtPoint:CGPointMake(CGRectGetMaxX(r) - ssz.width - MAX(4, r.size.width * 0.08), r.origin.y + MAX(2, r.size.height * 0.07)) withAttributes:sa];
         }
     } else {
-        [self drawCenteredText:it.label inRect:r font:[NSFont systemFontOfSize:fs weight:fw] color:fg];
+        [self drawCenteredText:dispLabel inRect:r font:[NSFont systemFontOfSize:fs weight:fw] color:fg];
     }
 
     if (it.railHint) {
