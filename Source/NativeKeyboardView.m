@@ -2045,7 +2045,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         } else if ([KeyboardData t9LongMap][hit.kid]) {
             NSArray *chars = [KeyboardData t9LongMap][hit.kid];
             CGRect origR = hit.rect;
-            t.timer = scheduleCommonTimer(0.28, NO, ^(NSTimer *tm) {
+            t.timer = scheduleCommonTimer(0.42, NO, ^(NSTimer *tm) {
                 NativeKeyboardView *s = weak;
                 if (s && s->_touches[key] == t && hypot(t.pt.x - t.startPt.x, t.pt.y - t.startPt.y) < 22 && !t.flickDigit.length) {
                     t.popOpen = YES;
@@ -2082,9 +2082,9 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
             t.pt = pt;
             return;
         }
-        if ([KeyboardData t9LongMap][t.kid] && !t.popOpen) {
+        if ([KeyboardData t9LongMap][t.kid] && !t.popOpen && !_rimeActive) {
             CGFloat up = t.startPt.y - pt.y;
-            if (up > 22 && up > fabs(pt.x - t.startPt.x) * 1.15) {
+            if (up > 34 && up > fabs(pt.x - t.startPt.x) * 1.4) {
                 if (!t.flickDigit.length) {
                     [t.timer invalidate]; t.timer = nil;
                     t.flickDigit = [t.kid substringFromIndex:1];
@@ -2203,7 +2203,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         BOOL strict = [@[@"dictate",@"hide",@"lock",@"settings",@"ball",@"menu:mode",@"menu:pad",@"closeMenu",@"closeDelPop",@"clipClear"] containsObject:t.kid]
             || [t.kid hasPrefix:@"setMode:"] || [t.kid hasPrefix:@"setPad:"] || [t.kid hasPrefix:@"delCand:"]
             || [t.kid hasPrefix:@"clipDel:"] || [t.kid hasPrefix:@"clipPin:"];
-        if ([upK isEqual:t.kid] || (!strict && t.travel < 24 && (now - t.startTime) < 0.34)) {
+        if ([upK isEqual:t.kid] || (!strict && t.travel < 28 && (now - t.startTime) < 0.45)) {
             [self tapKey:t.kid];
         }
     }

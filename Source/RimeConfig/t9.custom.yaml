@@ -19,4 +19,19 @@ patch:
   translator/spelling_hints: 100
   translator/always_show_comments: true
   melt_eng/enable_completion: false
-  melt_eng/initial_quality: 1.05
+  melt_eng/initial_quality: 0.5
+  menu/alternative_select_keys: ";"
+  # Strip 26-key typo/expansion rules that cause severe T9 collisions (e.g. zho=946==yin, jiou=5468==jintian).
+  speller/algebra:
+    - abbrev/^([a-z]).+$/$1/
+    - abbrev/^([zcs]h).+$/$1/
+    - derive/^([nl])ve$/$1ue/
+    - derive/^([jqxy])u/$1v/
+    - derive/[abc]/2/
+    - derive/[def]/3/
+    - derive/[hgi]/4/
+    - derive/[jkl]/5/
+    - derive/[omn]/6/
+    - derive/[pqrs]/7/
+    - derive/[tuv]/8/
+    - derive/[wxyz]/9/
