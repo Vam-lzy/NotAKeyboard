@@ -172,6 +172,17 @@ static NSString *digitsOnly(NSString *s) {
                 [fm createSymbolicLinkAtPath:dstTbl withDestinationPath:srcTbl error:nil];
             }
         }
+        // Keep compiled t9 schema/prism in sync when bundled config updates.
+        for (NSString *syncName in @[@"t9.schema.yaml", @"t9.prism.bin"]) {
+            NSString *srcF = [srcBuild stringByAppendingPathComponent:syncName];
+            NSString *dstF = [dstBuild stringByAppendingPathComponent:syncName];
+            NSDictionary *sa = [fm attributesOfItemAtPath:srcF error:nil];
+            NSDictionary *da = [fm attributesOfItemAtPath:dstF error:nil];
+            if (sa && (!da || [sa[NSFileModificationDate] compare:da[NSFileModificationDate]] == NSOrderedDescending)) {
+                [fm removeItemAtPath:dstF error:nil];
+                [fm copyItemAtPath:srcF toPath:dstF error:nil];
+            }
+        }
     }
 }
 

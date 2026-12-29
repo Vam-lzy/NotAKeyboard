@@ -138,7 +138,8 @@ static BOOL editor(AXUIElementRef hit){
 }
 // Browsers may expose the page or toolbar as focused rather than the child editor.
 // Require an actual hit and its own bounds; never use an unrelated focused field.
-static BOOL inputAtPoint(NSPoint pt, NSRect *bounds){
+static BOOL inputAtPoint(NSPoint pt, NSRect *bounds, BOOL requireFocus, BOOL *nonInputHit){
+ if(nonInputHit)*nonInputHit=NO;
  if(!AXIsProcessTrusted())return NO;
  CGFloat top=NSMaxY(NSScreen.screens.firstObject.frame);
  AXUIElementRef sys=AXUIElementCreateSystemWide(),element=NULL;
@@ -155,21 +156,24 @@ static BOOL inputAtPoint(NSPoint pt, NSRect *bounds){
   pid_t pid=0;
   if(AXUIElementGetPid(hit,&pid)!=kAXErrorSuccess||pid!=front||pid==getpid())break;
   NSString *role=attr(hit,@"AXRole")?:@"";
-  if([@[@"AXWindow",@"AXApplication",@"AXButton",@"AXLink",@"AXMenuItem"] containsObject:role])break;
+  if([@[@"AXLink",@"AXMenuItem"] containsObject:role]){if(nonInputHit)*nonInputHit=YES;break;}
+  if([@[@"AXWindow",@"AXApplication",@"AXButton"] containsObject:role])break;
   NSNumber *editable=attr(hit,@"AXEditable");
   BOOL text=[@[@"AXTextField",@"AXSearchField",@"AXTextArea",@"AXTextInput",@"AXSecureTextField"] containsObject:role];
   if(text||editable.boolValue||([role isEqual:@"AXComboBox"]&&attr(hit,@"AXSelectedTextRange"))){
    if([editable isEqual:@NO]||[attr(hit,@"AXEnabled") isEqual:@NO])return NO;
-   id pos=attr(hit,@"AXPosition"),size=attr(hit,@"AXSize");
-   CGPoint q;CGSize z;
-   if(!pos||!size||CFGetTypeID((__bridge CFTypeRef)pos)!=AXValueGetTypeID()||
-      CFGetTypeID((__bridge CFTypeRef)size)!=AXValueGetTypeID()||
-      !AXValueGetValue((__bridge AXValueRef)pos,kAXValueCGPointType,&q)||
-      !AXValueGetValue((__bridge AXValueRef)size,kAXValueCGSizeType,&z))return NO;
-   NSRect frame=NSMakeRect(q.x,top-q.y-z.height,z.width,z.height);
-   if(!NSPointInRect(pt,frame)||(!text&&z.height>=420))return NO;
-   if(z.height<420)*bounds=frame;
-   return YES;
+   if(!requireFocus||![attr(hit,@"AXFocused") isEqual:@NO]){
+    id pos=attr(hit,@"AXPosition"),size=attr(hit,@"AXSize");
+    CGPoint q;CGSize z;
+    if(!pos||!size||CFGetTypeID((__bridge CFTypeRef)pos)!=AXValueGetTypeID()||
+       CFGetTypeID((__bridge CFTypeRef)size)!=AXValueGetTypeID()||
+       !AXValueGetValue((__bridge AXValueRef)pos,kAXValueCGPointType,&q)||
+       !AXValueGetValue((__bridge AXValueRef)size,kAXValueCGSizeType,&z))return NO;
+    NSRect frame=NSMakeRect(q.x,top-q.y-z.height,z.width,z.height);
+    if(!NSPointInRect(pt,frame)||(!text&&z.height>=420))return NO;
+    if(z.height<420)*bounds=frame;
+    return YES;
+   }
   }
   if([role isEqual:@"AXWebArea"])break;
   node=attr(hit,@"AXParent");
@@ -297,6 +301,11 @@ static BOOL hardware(void){
  BOOL dictating;
  double lastDictateTime;
  NSInteger ballZone;
+ IOHIDManagerRef hidTouchMgr;
+ BOOL hidTouchReady,hidTouchActive,hidTouchMulti;
+ NSPoint hidTouchStartPt,hidTouchLastPt;
+ double hidTouchStartTime,hidTouchMaxTravel;
+ uint8_t hidTouchBuf[64];
 }
 @end
 static NSURL *loginAgentURL(void){
@@ -479,6 +488,7 @@ static NSURL *loginAgentURL(void){
 -(void)applicationWillTerminate:(NSNotification*)n{
  if(padGuard){CFMachPortInvalidate(padGuard);CFRelease(padGuard);padGuard=NULL;}
  [mt stop];closeRightDevice();[self releasePad];[self syncOther:NO];[rime shutdown];
+ if(hidTouchMgr){IOHIDManagerClose(hidTouchMgr,kIOHIDOptionsTypeNone);CFRelease(hidTouchMgr);hidTouchMgr=NULL;}
  if(hidMgr){IOHIDManagerClose(hidMgr,kIOHIDOptionsTypeNone);CFRelease(hidMgr);hidMgr=NULL;}
  if(coverNotif){IOObjectRelease(coverNotif);coverNotif=0;}
  if(ioPort){IONotificationPortDestroy(ioPort);ioPort=NULL;}
@@ -504,9 +514,9 @@ static void changedFocus(AXObserverRef observer,AXUIElementRef e,CFStringRef nam
  if(observer!=a->obs||a->sessionLocked)return;
  double now=NSProcessInfo.processInfo.systemUptime;
  a->focusTime=now;
- if(!a->probeToken||a->clickSerial!=a->probeToken||now-a->lastTap>1.4)return;
+ if(!a->probeToken||a->clickSerial!=a->probeToken||now-a->lastTap>.45)return;
  NSUInteger token=a->probeToken;
- AFTER(.05,if(token==a->clickSerial&&token==a->probeToken)[a outside:a->tapPoint touch:a->directTap final:NO]);
+ AFTER(.05,if(token==a->clickSerial&&token==a->probeToken)[a outside:a->tapPoint touch:a->directTap delayed:YES final:NO]);
 }
 -(void)watchEditor{
  pid_t pid=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
@@ -521,16 +531,22 @@ static void changedFocus(AXObserverRef observer,AXUIElementRef e,CFStringRef nam
  AXObserverAddNotification(obs,app,kAXFocusedUIElementChangedNotification,(__bridge void*)self);
  CFRunLoopAddSource(CFRunLoopGetMain(),AXObserverGetRunLoopSource(obs),kCFRunLoopCommonModes);CFRelease(app);
 }
--(void)outside:(NSPoint)p touch:(BOOL)touch final:(BOOL)final {
+-(void)outside:(NSPoint)p touch:(BOOL)touch delayed:(BOOL)delayed final:(BOOL)final {
  double now=NSProcessInfo.processInfo.systemUptime;
  if(sessionLocked||(minimized&&!ON(defaultBall))||ballTouchId||now-manualTime<.25||now-padTime<.45||fingers.count||leftBtnDown||dragging||nativeRole.count)return;
  if(panel.visible&&!behind&&NSPointInRect(p,panel.frame)){probeToken=0;return;}
  if(!NSPointInRect(p,NSScreen.screens.firstObject.visibleFrame)){probeToken=0;return;}
+ BOOL expanded=panel.visible&&!minimized&&!behind;
  NSRect r=NSMakeRect(p.x,p.y,1,1);
- BOOL direct=inputAtPoint(p,&r);
- BOOL hit=direct||((!touch||panel.visible||focusTime>=lastTap-.08)&&focusedAt(p,&r));
+ BOOL nonInput=NO;
+ // Immediate check (delayed==NO) at the exact tap/click coordinate accepts browser web inputs
+ // even before AXFocused flips; delayed checks require AXFocused != NO so newly loaded pages
+ // cannot falsely open the keyboard on an unfocused field at the old click position.
+ BOOL direct=inputAtPoint(p,&r,delayed,&nonInput);
+ BOOL allowFocus=!touch||expanded||focusTime>=lastTap-.08;
+ BOOL hit=direct||(allowFocus&&!nonInput&&focusedAt(p,&r));
  lastHit=direct?@"点中编辑控件":hit?@"点中当前输入框":@"未命中输入框";
- if(hit||final)probeToken=0;
+ if(hit||nonInput||final)probeToken=0;
  if(hit){
   selected=YES;field=r;
   if(!physical||ignorePhysical){
@@ -539,9 +555,9 @@ static void changedFocus(AXObserverRef observer,AXUIElementRef e,CFStringRef nam
    else if(!panel.visible||behind)[self show];
    else if(!locked)[self place];
   }
- }else if(final){
+ }else if(final||nonInput){
   selected=NO;
-  if(!locked&&panel.visible&&!minimized&&!behind)[self tuckBehind];
+  if(!locked&&expanded)[self tuckBehind];
  }
 }
 -(void)probe:(BOOL)touch point:(NSPoint)p {
@@ -558,9 +574,77 @@ static void changedFocus(AXObserverRef observer,AXUIElementRef e,CFStringRef nam
  [self watchEditor];
  lastTap=now;directTap=touch;tapPoint=p;probeToken=++clickSerial;
  NSUInteger token=probeToken;
- AFTER(.08,if(token==self->clickSerial&&self->probeToken==token)[self outside:p touch:touch final:NO]);
- AFTER(.28,if(token==self->clickSerial&&self->probeToken==token)[self outside:p touch:touch final:(self->panel.visible&&!self->minimized&&!self->behind)]);
- AFTER(.65,if(token==self->clickSerial&&self->probeToken==token)[self outside:p touch:touch final:YES]);
+ AFTER(.08,if(token==self->clickSerial&&self->probeToken==token)[self outside:p touch:touch delayed:NO final:NO]);
+ AFTER(.28,if(token==self->clickSerial&&self->probeToken==token)[self outside:p touch:touch delayed:YES final:(self->panel.visible&&!self->minimized&&!self->behind)]);
+ AFTER(.42,if(token==self->clickSerial&&self->probeToken==token)[self outside:p touch:touch delayed:YES final:YES]);
+}
+static NSPoint hidPointToScreen(uint16_t rawX,uint16_t rawY){
+ NSScreen *scr=NSScreen.screens.firstObject;
+ NSRect f=scr?scr.frame:NSMakeRect(0,0,1696,1200);
+ double nx=MIN(1.0,MAX(0.0,(double)rawX/32767.0));
+ double ny=MIN(1.0,MAX(0.0,(double)rawY/32767.0));
+ int rot=((int)llround(CGDisplayRotation(CGMainDisplayID()))%360+360)%360;
+ double sx=nx,sy=ny;
+ if(rot==90){sx=1.0-ny;sy=nx;}
+ else if(rot==180){sx=1.0-nx;sy=1.0-ny;}
+ else if(rot==270){sx=ny;sy=1.0-nx;}
+ return NSMakePoint(f.origin.x+sx*f.size.width,f.origin.y+(1.0-sy)*f.size.height);
+}
+static void hidTouchReport(void *ctx,IOReturn result,void *sender,IOHIDReportType type,uint32_t reportID,uint8_t *report,CFIndex len){
+ App *a=(__bridge App*)ctx;
+ if(!a||a->sessionLocked||result!=kIOReturnSuccess||reportID!=1||len<7||((len-1)%6)!=0)return;
+ int slots=(int)((len-1)/6),active=0;
+ NSPoint firstPt=NSZeroPoint;
+ for(int s=0;s<slots;s++){
+  uint8_t *b=report+1+s*6;
+  if(b[0]&1){
+   if(active==0){
+    uint16_t rx=(uint16_t)b[2]|((uint16_t)b[3]<<8);
+    uint16_t ry=(uint16_t)b[4]|((uint16_t)b[5]<<8);
+    firstPt=hidPointToScreen(rx,ry);
+   }
+   active++;
+  }
+ }
+ double now=NSProcessInfo.processInfo.systemUptime;
+ if(active>0){
+  if(!a->hidTouchActive){
+   a->hidTouchActive=YES;a->hidTouchMulti=(active>1);
+   a->hidTouchStartPt=firstPt;a->hidTouchLastPt=firstPt;
+   a->hidTouchStartTime=now;a->hidTouchMaxTravel=0;
+  }else{
+   if(active>1)a->hidTouchMulti=YES;
+   else{
+    a->hidTouchLastPt=firstPt;
+    double d=hypot(firstPt.x-a->hidTouchStartPt.x,firstPt.y-a->hidTouchStartPt.y);
+    if(d>a->hidTouchMaxTravel)a->hidTouchMaxTravel=d;
+   }
+  }
+ }else if(a->hidTouchActive){
+  a->hidTouchActive=NO;
+  BOOL cleanTap=!a->hidTouchMulti&&a->hidTouchMaxTravel<=20.0&&(now-a->hidTouchStartTime)<=0.48;
+  if(cleanTap){
+   NSPoint tapPt=a->hidTouchLastPt;
+   if(a->panel.visible&&!a->behind&&NSPointInRect(tapPt,a->panel.frame))return;
+   [a probe:NO point:tapPt];
+  }
+ }
+}
+-(void)setupTouchWatch{
+ hidTouchMgr=IOHIDManagerCreate(kCFAllocatorDefault,kIOHIDOptionsTypeNone);
+ if(!hidTouchMgr)return;
+ NSDictionary *match=@{@kIOHIDDeviceUsagePageKey:@13,@kIOHIDDeviceUsageKey:@4};
+ IOHIDManagerSetDeviceMatching(hidTouchMgr,(__bridge CFDictionaryRef)match);
+ IOHIDManagerScheduleWithRunLoop(hidTouchMgr,CFRunLoopGetMain(),kCFRunLoopCommonModes);
+ if(IOHIDManagerOpen(hidTouchMgr,kIOHIDOptionsTypeNone)==kIOReturnSuccess){
+  NSSet *devs=CFBridgingRelease(IOHIDManagerCopyDevices(hidTouchMgr));
+  for(id d in devs){
+   IOHIDDeviceRef dev=(__bridge IOHIDDeviceRef)d;
+   IOHIDDeviceRegisterInputReportCallback(dev,hidTouchBuf,sizeof(hidTouchBuf),hidTouchReport,(__bridge void*)self);
+   hidTouchReady=YES;
+   break;
+  }
+ }
 }
 static void hidChanged(void *ctx,IOReturn r,void *sender,IOHIDDeviceRef dev){
  App *a=(__bridge App*)ctx;if(!a)return;
@@ -1327,7 +1411,7 @@ static double padScaleForLevel(NSInteger lv){
  NSTextField*msg=[NSTextField labelWithString:AXIsProcessTrusted()?@"辅助功能已授权":@"请在系统设置中允许辅助功能，然后退出并重新打开应用。"];msg.frame=NSMakeRect(25,18,575,24);[v addSubview:msg];
  [NSApp activateIgnoringOtherApps:YES];[prefs makeKeyAndOrderFront:nil];
 }
--(void)secure:(NSNotification*)n{sessionLocked=YES;probeToken=0;[mt stop];guardingPress=NO;closeRightDevice();[kbView cancelAllTouches];[self watchEditor];[self hide];}
+-(void)secure:(NSNotification*)n{sessionLocked=YES;probeToken=0;hidTouchActive=NO;[mt stop];guardingPress=NO;closeRightDevice();[kbView cancelAllTouches];[self watchEditor];[self hide];}
 -(void)awake:(NSNotification*)n{if(!sessionLocked)return;sessionLocked=NO;if(!ON(disableMT))[mt start];startRightDevice();if(ON(closeOther))[self syncOther:YES];[self watchEditor];[self checkHardware];AFTER(.25,if([self wantsBall]&&!self->panel.visible)[self enterBall];);}
 -(void)applicationDidFinishLaunching:(NSNotification*)note{
  [D registerDefaults:@{@"defaultBall":@YES,@"ballDictate":@YES,@"avoid":@YES,@"fn":@YES,@"alpha":@1,@"L":@1,@"P":@1,@"padSpeed":@2,@"glassBlur":@82,@"glassClear":@65}];
@@ -1497,6 +1581,7 @@ static double padScaleForLevel(NSInteger lv){
  [self updateHealth];
  [self syncOther:(lastTrust&&ON(closeOther))];
  [self setupHardwareWatch];
+ [self setupTouchWatch];
  if([self wantsBall]&&!panel.visible)[self enterBall];
  // Cleanly restore Erhai keyboard even on SIGTERM (e.g. pkill / upgrade).
  signal(SIGTERM,SIG_IGN);
@@ -1520,10 +1605,17 @@ static double padScaleForLevel(NSInteger lv){
  [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(secure:) name:@"com.apple.screenIsLocked" object:nil];
  [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(awake:) name:@"com.apple.screenIsUnlocked" object:nil];
  // Dock activation and return to the editor are not outside taps.
- void (^clicked)(void)=^{NSPoint point=NSEvent.mouseLocation;dispatch_async(dispatch_get_main_queue(),^{[weak probe:YES point:point];});};
+ void (^clicked)(void)=^{App *a=weak;if(!a||a->hidTouchReady)return;NSPoint point=NSEvent.mouseLocation;dispatch_async(dispatch_get_main_queue(),^{[a probe:YES point:point];});};
  [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown handler:^NSEvent*(NSEvent*e){App*a=weak;if(a&&e.window&&(e.window==a->prefs||e.window==a->about)){a->clickSerial++;a->probeToken=0;a->selected=NO;[a tuckBehind];}return e;}];
- monitor=[NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown handler:^(NSEvent*e){
-  if(!e.CGEvent||CGEventGetIntegerValueField(e.CGEvent,kCGEventSourceUserData)!=0x4e414b)[weak probe:NO point:(e.window?[e.window convertPointToScreen:e.locationInWindow]:e.locationInWindow)];
+ monitor=[NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown|NSEventMaskLeftMouseDragged handler:^(NSEvent*e){
+  if(e.CGEvent&&CGEventGetIntegerValueField(e.CGEvent,kCGEventSourceUserData)==0x4e414b)return;
+  NSPoint pt=e.window?[e.window convertPointToScreen:e.locationInWindow]:e.locationInWindow;
+  if(e.type==NSEventTypeLeftMouseDragged){
+   App *a=weak;
+   if(a&&a->probeToken&&!a->directTap&&hypot(pt.x-a->tapPoint.x,pt.y-a->tapPoint.y)>12.0)a->probeToken=0;
+   return;
+  }
+  [weak probe:NO point:pt];
  }];
  SEL sel=NSSelectorFromString(@"addBackgroundTouchMonitorWithHandler:");
  if([NSEvent respondsToSelector:sel])background=((id(*)(id,SEL,id))objc_msgSend)(NSEvent.class,sel,clicked);
