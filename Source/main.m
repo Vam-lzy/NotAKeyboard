@@ -994,15 +994,16 @@ static double padScaleForLevel(NSInteger lv){
  if([phase isEqual:@"up"]){
   [fingers removeObjectForKey:i];
   if(dragging&&!fingers.count){pointerClick(kCGEventLeftMouseUp,dragPos,1);dragging=NO;}
-  if(!fingers.count&&!leftBtnDown&&travel<15&&padTime-recent<.42){
-   BOOL right=peak==2&&preference(@"TrackpadRightClick",preference(@"com.apple.trackpad.enableSecondaryClick",YES));
+  double maxTravel=(peak==2)?22.0:15.0;
+  double maxDur=(peak==2)?0.45:0.42;
+  if(!fingers.count&&!leftBtnDown&&travel<maxTravel&&padTime-recent<maxDur){
    if(contextPending&&peak==1){
-    if(travel<5)[self finishChoice];
+    if(travel<10)[self finishChoice];
     return;
    }
-   if(right||(peak==1&&preference(@"Clicking",preference(@"com.apple.mouse.tapBehavior",YES)))){
+   if(peak==2||peak==1){
     CGPoint pos=clampCursor(cursor());
-    if(right){lastGesture=@"辅助点按";[self beginContext:pos];}
+    if(peak==2){lastGesture=@"辅助点按";[self beginContext:pos];}
     else {
      int c=[self nextClickCountAt:pos now:padTime];
      lastGesture=c>1?[NSString stringWithFormat:@"轻点%d连击",c]:@"轻点";
@@ -1018,7 +1019,7 @@ static double padScaleForLevel(NSInteger lv){
  double dx=(now.x-prev.x)/peak,dy=(now.y-prev.y)/peak;
  double step=hypot(dx,dy);
  travel+=step;
- if(peak==2&&travel>=10&&!contextPending&&padTime-recent>.075){
+ if(peak==2&&travel>=22&&!contextPending&&padTime-recent>.075){
   int dir=[D objectForKey:@"com.apple.swipescrolldirection"]&&![D boolForKey:@"com.apple.swipescrolldirection"]?-1:1;
   CGEventRef e=CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitPixel,2,(int)round(dy*dir),(int)round(dx*dir));
   if(e){CGEventPost(kCGHIDEventTap,e);CFRelease(e);}
@@ -1478,7 +1479,7 @@ static double padScaleForLevel(NSInteger lv){
    }else if([a->ballTouchId isEqual:tid]){
     if([p isEqual:@"move"]){
      double dx=screenPt.x-a->ballDragStart.x,dy=screenPt.y-a->ballDragStart.y;
-     if(!a->ballMoved&&hypot(dx,dy)>6)a->ballMoved=YES;
+     if(!a->ballMoved&&hypot(dx,dy)>12)a->ballMoved=YES;
      if(a->ballMoved){
       NSRect f=NSScreen.screens.firstObject.visibleFrame;
       NSRect r=NSConstrainRect(NSMakeRect(a->ballStartOrigin.x+dx,a->ballStartOrigin.y+dy,a->panel.frame.size.width,a->panel.frame.size.height),f);

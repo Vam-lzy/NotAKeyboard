@@ -2111,7 +2111,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         if(t.dictated)return;
         if ([t.kid isEqual:@"空格"] && !_rimeActive) {
             if(hypot(pt.x-t.startPt.x,pt.y-t.startPt.y)>10||!CGRectContainsPoint(t.originRect,pt))[t.timer invalidate];
-            if (!t.spaceMoved && fabs(pt.x - t.startPt.x) > 16 && fabs(pt.x - t.startPt.x) > fabs(pt.y - t.startPt.y)) {
+            if (!t.spaceMoved && fabs(pt.x - t.startPt.x) > 22 && fabs(pt.x - t.startPt.x) > fabs(pt.y - t.startPt.y)) {
                 t.spaceMoved = YES; t.spaceAnchorX = pt.x;
                 [self setNeedsDisplay:YES];
             }
@@ -2137,11 +2137,11 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
                 return;
             }
         }
-        if (t.scrollKind == 1 && fabs(pt.y - t.startPt.y) > 8) {
+        if (t.scrollKind == 1 && (t.scrolled || fabs(pt.y - t.startPt.y) > 14)) {
             t.scrolled = YES;
             _railScrollY = MAX(0, MIN(_railMaxScrollY, _railScrollY - dy));
             [self setNeedsDisplay:YES];
-        } else if (t.scrollKind == 2 && fabs(pt.y - t.startPt.y) > 8) {
+        } else if (t.scrollKind == 2 && (t.scrolled || fabs(pt.y - t.startPt.y) > 14)) {
             t.scrolled = YES;
             _symScrollY = MAX(0, MIN(_symMaxScrollY, _symScrollY - dy));
             [self setNeedsDisplay:YES];
