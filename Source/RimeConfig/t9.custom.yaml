@@ -19,4 +19,18 @@ patch:
   translator/spelling_hints: 100
   translator/always_show_comments: true
   melt_eng/enable_completion: false
-  melt_eng/initial_quality: 1.05
+  melt_eng/initial_quality: 0.5
+  menu/alternative_select_keys: ";"
+  # Strip 26-key typo/expansion and single-letter super-abbrev rules that cause severe T9 collisions
+  # and destabilize earlier words in long sentences (e.g. zho=946==yin, zi+s=947==xhs/新华社).
+  speller/algebra:
+    - derive/^([nl])ve$/$1ue/
+    - derive/^([jqxy])u/$1v/
+    - derive/[abc]/2/
+    - derive/[def]/3/
+    - derive/[hgi]/4/
+    - derive/[jkl]/5/
+    - derive/[omn]/6/
+    - derive/[pqrs]/7/
+    - derive/[tuv]/8/
+    - derive/[wxyz]/9/
