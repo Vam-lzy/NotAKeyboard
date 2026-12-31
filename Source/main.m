@@ -300,7 +300,9 @@ static BOOL hardware(void){
  NSMutableArray<NSString*> *clipHistory,*clipPins;
  BOOL dictating;
  double lastDictateTime;
- NSInteger ballZone;
+ NSInteger ballZone,ballPadSavedMode;
+ BOOL padScrolled;
+ double scrollAccX,scrollAccY;
  IOHIDManagerRef hidTouchMgr;
  BOOL hidTouchReady,hidTouchActive,hidTouchMulti;
  NSPoint hidTouchStartPt,hidTouchLastPt;
@@ -346,8 +348,9 @@ static NSURL *loginAgentURL(void){
  // Cross-fade the system backdrop only. Key labels stay fully legible.
  glass.alphaValue=frosted ? [D doubleForKey:@"glassBlur"]/100.0 : 1;
  glass.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
- glass.layer.cornerRadius=minimized?(ON(ballDictate)?24.0:28.0):18.0;
- NSDictionary *cfg=@{@"mode":@(mode),@"top":@(atTop),@"padStyle":@(mode<4?0:ON(padOnly)?2:ON(floatPad)?1:0),@"lock":@(locked),@"fn":@(ON(fn)),@"avoid":@(ON(avoid)),@"sound":@(ON(sound)),@"mini":@(minimized),@"ballDictate":@(ON(ballDictate)),@"glass":@(frosted),@"dark":@(dark)};
+ NSInteger ballSlots=1+(ON(ballDictate)?1:0)+(ON(ballPad)?1:0);
+ glass.layer.cornerRadius=minimized?(ballSlots>1?24.0:28.0):18.0;
+ NSDictionary *cfg=@{@"mode":@(mode),@"top":@(atTop),@"padStyle":@(mode<4?0:ON(padOnly)?2:ON(floatPad)?1:0),@"lock":@(locked),@"fn":@(ON(fn)),@"avoid":@(ON(avoid)),@"sound":@(ON(sound)),@"mini":@(minimized),@"ballDictate":@(ON(ballDictate)),@"ballPad":@(ON(ballPad)),@"glass":@(frosted),@"dark":@(dark)};
  if([cfg isEqualToDictionary:lastCfg])return;
  lastCfg=cfg;
  [kbView applyConfig:cfg];
@@ -358,7 +361,8 @@ static NSURL *loginAgentURL(void){
  NSRect f=NSScreen.screens.firstObject.visibleFrame;
  portrait=f.size.height>f.size.width;
  if(minimized){
-  CGFloat bw=ON(ballDictate)?48:56,bh=ON(ballDictate)?92:56;
+  NSInteger ballSlots=1+(ON(ballDictate)?1:0)+(ON(ballPad)?1:0);
+  CGFloat bw=ballSlots>1?48:56,bh=ballSlots>1?(46.0*ballSlots):56;
   NSPoint pt=NSMakePoint(NSMaxX(f)-bw-10,NSMidY(f)-bh/2);
   NSString *saved=[D stringForKey:[self ballKey]];
   if(saved)pt=NSPointFromString(saved);
@@ -431,12 +435,23 @@ static NSURL *loginAgentURL(void){
  [self place];[panel orderFrontRegardless];
 }
 -(void)exitBall{
+ if(ON(padOnly))[D setBool:NO forKey:@"padOnly"];
+ if(ballPadSavedMode>0){[D setInteger:ballPadSavedMode forKey:[self slot]];ballPadSavedMode=0;}
+ behind=NO;minimized=NO;ballTouchId=nil;ballMoved=NO;
+ panel.level=NSFloatingWindowLevel+3;
+ [self place];[panel orderFrontRegardless];
+}
+-(void)exitBallToPad{
+ NSInteger curM=[D integerForKey:[self slot]];
+ if(curM<4){ballPadSavedMode=(curM>=1?curM:1);[D setInteger:(curM==3?5:4) forKey:[self slot]];}
+ [rime resetState];
+ [D setBool:YES forKey:@"padOnly"];
  behind=NO;minimized=NO;ballTouchId=nil;ballMoved=NO;
  panel.level=NSFloatingWindowLevel+3;
  [self place];[panel orderFrontRegardless];
 }
 -(void)screen:(id)n{[self place];}
--(void)mode:(NSMenuItem*)m{minimized=NO;[rime resetState];[D setBool:NO forKey:@"padOnly"];[D setInteger:m.tag forKey:[self slot]];[self show];}
+-(void)mode:(NSMenuItem*)m{minimized=NO;ballPadSavedMode=0;[rime resetState];[D setBool:NO forKey:@"padOnly"];[D setInteger:m.tag forKey:[self slot]];[self show];}
 -(void)hide{
  if(dictating){dictating=NO;[kbView setDictating:NO];}
  contextPending=NO;clickSerial++;[self releasePad];[rime resetState];locked=NO;selected=NO;minimized=NO;behind=NO;ballTouchId=nil;panel.level=NSFloatingWindowLevel+3;[panel orderOut:nil];[fingers removeAllObjects];[kbView clearComposition];item.button.contentTintColor=nil;[self updateHealth];
@@ -550,7 +565,11 @@ static void changedFocus(AXObserverRef observer,AXUIElementRef e,CFStringRef nam
  if(hit){
   selected=YES;field=r;
   if(!physical||ignorePhysical){
-   if(mode>=4&&ON(padOnly)){[D setBool:NO forKey:@"padOnly"];[D setBool:YES forKey:@"floatPad"];}
+   if(mode>=4&&ON(padOnly)){
+    [D setBool:NO forKey:@"padOnly"];
+    if(ballPadSavedMode>0){[D setInteger:ballPadSavedMode forKey:[self slot]];ballPadSavedMode=0;}
+    else [D setBool:YES forKey:@"floatPad"];
+   }
    if(minimized)[self exitBall];
    else if(!panel.visible||behind)[self show];
    else if(!locked)[self place];
@@ -852,18 +871,20 @@ static CGEventRef guardPad(CGEventTapProxy proxy,CGEventType type,CGEventRef e,v
 -(void)finishChoice{
  if(![self sameContext])return;
  contextPending=NO;
- // Never click through a dismissed menu into the underlying document.
  id itemAtCursor=menuAt(contextPos,menuPID,YES);
- if(!itemAtCursor||[attr((__bridge AXUIElementRef)itemAtCursor,@"AXEnabled") isEqual:@NO]){
-  lastGesture=@"未命中原生菜单项，取消点按";return;
+ if(itemAtCursor){
+  if([attr((__bridge AXUIElementRef)itemAtCursor,@"AXEnabled") isEqual:@NO]){
+   lastGesture=@"菜单项不可用，取消点按";return;
+  }
+  if(AXUIElementPerformAction((__bridge AXUIElementRef)itemAtCursor,kAXPressAction)==kAXErrorSuccess){
+   lastGesture=@"原生菜单项已选中";return;
+  }
  }
- if(AXUIElementPerformAction((__bridge AXUIElementRef)itemAtCursor,kAXPressAction)==kAXErrorSuccess){
-  lastGesture=@"原生菜单项已选中";return;
- }
- if(!menuAt(contextPos,menuPID,YES))return;
- pointerClick(kCGEventLeftMouseDown,contextPos,1);
- pointerClick(kCGEventLeftMouseUp,contextPos,1);
- lastGesture=@"点按原生菜单项";
+ // Fallback for web/Electron custom context menus or clicking outside to dismiss.
+ CGPoint pos=clampCursor(cursor());
+ pointerClick(kCGEventLeftMouseDown,pos,1);
+ pointerClick(kCGEventLeftMouseUp,pos,1);
+ lastGesture=@"点按菜单/外部";
 }
 -(int)nextClickCountAt:(CGPoint)p now:(double)now{
  if(now-lastClickTime<=.45&&hypot(p.x-lastClickPos.x,p.y-lastClickPos.y)<=14.0)clickCount=MIN(3,clickCount+1);
@@ -875,7 +896,7 @@ static CGEventRef guardPad(CGEventTapProxy proxy,CGEventType type,CGEventRef e,v
  [mt releaseContacts];nativeSequence=NO;
  if(dragging)pointerClick(kCGEventLeftMouseUp,dragPos,1);
  if(leftBtnDown)pointerClick(kCGEventLeftMouseUp,dragPos,MAX(1,clickCount));
- dragging=NO;leftBtnDown=NO;leftBtnTouchId=nil;leftBtnTravel=0;peak=0;[fingers removeAllObjects];[nativeRole removeAllObjects];
+ dragging=NO;leftBtnDown=NO;leftBtnTouchId=nil;leftBtnTravel=0;peak=0;padScrolled=NO;scrollAccX=0;scrollAccY=0;[fingers removeAllObjects];[nativeRole removeAllObjects];
 }
 -(void)padBtnLeftDown{
  double now=NSProcessInfo.processInfo.systemUptime;
@@ -984,7 +1005,7 @@ static double padScaleForLevel(NSInteger lv){
  if(contextPending&&![self sameContext]){contextPending=NO;[self releasePad];if(![phase isEqual:@"down"])return;}
  if([phase isEqual:@"cancel"]){contextPending=NO;[self releasePad];return;}
  if([phase isEqual:@"down"]){
-  if(!fingers.count){recent=padTime;travel=0;peak=0;}
+  if(!fingers.count){recent=padTime;travel=0;peak=0;padScrolled=NO;scrollAccX=0;scrollAccY=0;}
   fingers[i]=[NSValue valueWithPoint:now];peak=MAX(peak,fingers.count);maxTouches=MAX(maxTouches,peak);
   if(fingers.count==3){dragPos=clampCursor(cursor());travel=0;}
   if(peak>3&&dragging){pointerClick(kCGEventLeftMouseUp,dragPos,1);dragging=NO;}
@@ -996,7 +1017,7 @@ static double padScaleForLevel(NSInteger lv){
   if(dragging&&!fingers.count){pointerClick(kCGEventLeftMouseUp,dragPos,1);dragging=NO;}
   double maxTravel=(peak==2)?22.0:15.0;
   double maxDur=(peak==2)?0.45:0.42;
-  if(!fingers.count&&!leftBtnDown&&travel<maxTravel&&padTime-recent<maxDur){
+  if(!fingers.count&&!leftBtnDown&&!padScrolled&&travel<maxTravel&&padTime-recent<maxDur){
    if(contextPending&&peak==1){
     if(travel<10)[self finishChoice];
     return;
@@ -1019,24 +1040,32 @@ static double padScaleForLevel(NSInteger lv){
  double dx=(now.x-prev.x)/peak,dy=(now.y-prev.y)/peak;
  double step=hypot(dx,dy);
  travel+=step;
- if(peak==2&&travel>=22&&!contextPending&&padTime-recent>.075){
+ if(peak==2&&(padScrolled||(travel>=10&&padTime-recent>.06))){
+  padScrolled=YES;
+  contextPending=NO;
   int dir=[D objectForKey:@"com.apple.swipescrolldirection"]&&![D boolForKey:@"com.apple.swipescrolldirection"]?-1:1;
-  CGEventRef e=CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitPixel,2,(int)round(dy*dir),(int)round(dx*dir));
-  if(e){CGEventPost(kCGHIDEventTap,e);CFRelease(e);}
+  double sScale=1.45*padScaleForLevel([D integerForKey:@"padSpeed"]);
+  scrollAccX+=dx*sScale*dir;
+  scrollAccY+=dy*sScale*dir;
+  int ix=(int)trunc(scrollAccX),iy=(int)trunc(scrollAccY);
+  scrollAccX-=ix;scrollAccY-=iy;
+  if(ix!=0||iy!=0){
+   CGEventRef e=CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitPixel,2,iy,ix);
+   if(e){CGEventPost(kCGHIDEventTap,e);CFRelease(e);}
+  }
  }else if(peak==1||peak==3){
   if(peak==3)contextPending=NO;
+  if(peak==1&&!leftBtnDown&&!dragging&&travel<3.0)return;
   double gain=(step<=2.5?1.0:(1.0+MIN(1.8,(step-2.5)*0.12)))*padScaleForLevel([D integerForKey:@"padSpeed"]);
   dx*=gain;dy*=gain;
   BOOL isDrag=(peak==3)||(peak==1&&leftBtnDown);
-  CGPoint pos=isDrag?dragPos:(contextPending?contextPos:cursor());
+  CGPoint pos=isDrag?dragPos:cursor();
   if(peak==3&&!dragging){
    if(travel<2)return;
-   if(!preference(@"TrackpadThreeFingerDrag",NO)){lastGesture=@"未读取到三指拖移开关";return;}
    lastGesture=@"三指拖选";
    pos=clampCursor(pos);dragPos=pos;
    pointerClick(kCGEventLeftMouseDown,pos,1);dragging=YES;
   }
-  if(contextPending&&travel<5)return;
   CGPoint next=clampCursor(CGPointMake(pos.x+dx,pos.y+dy));
   double adx=next.x-pos.x,ady=next.y-pos.y;
   if(isDrag)dragPos=next;
@@ -1093,10 +1122,11 @@ static double padScaleForLevel(NSInteger lv){
  return res;
 }
 -(void)kbSwitchMode:(NSInteger)m{
- minimized=NO;[rime resetState];[D setBool:NO forKey:@"padOnly"];[D setInteger:m forKey:[self slot]];[self place];
+ minimized=NO;ballPadSavedMode=0;[rime resetState];[D setBool:NO forKey:@"padOnly"];[D setInteger:m forKey:[self slot]];[self place];
 }
 -(void)kbSetPadStyle:(NSInteger)st{
- minimized=NO;if(st==2)[rime resetState];[D setBool:(st==2) forKey:@"padOnly"];[D setBool:(st==1) forKey:@"floatPad"];[self place];
+ minimized=NO;if(st!=2&&ballPadSavedMode>0){[D setInteger:ballPadSavedMode forKey:[self slot]];ballPadSavedMode=0;}
+ if(st==2)[rime resetState];[D setBool:(st==2) forKey:@"padOnly"];[D setBool:(st==1) forKey:@"floatPad"];[self place];
 }
 -(void)kbToggleLock{[self pin:nil];}
 -(void)kbOpenSettings{[self settings:nil];}
@@ -1326,7 +1356,8 @@ static double padScaleForLevel(NSInteger lv){
  }
  thRoot.submenu=thMenu;
  add(@"默认悬浮球（收起时保留）",@selector(change:),@"defaultBall",ON(defaultBall));
- add(@"悬浮球显示听写键（双键胶囊）",@selector(change:),@"ballDictate",ON(ballDictate));
+ add(@"悬浮胶囊显示听写键",@selector(change:),@"ballDictate",ON(ballDictate));
+ add(@"悬浮胶囊显示触摸板键",@selector(change:),@"ballPad",ON(ballPad));
  add(@"自动避让输入框",@selector(change:),@"avoid",ON(avoid));
  add(@"显示功能键行（26 键）",@selector(change:),@"fn",ON(fn));
  add(@"关闭其他软键盘",@selector(change:),@"closeOther",ON(closeOther));
@@ -1372,10 +1403,10 @@ static double padScaleForLevel(NSInteger lv){
  else [kbView setNeedsDisplay:YES];
 }
 -(void)settings:(id)s{
- if(!prefs)prefs=[self window:@"NotAKeyboard 设置" width:620 height:756];
+ if(!prefs)prefs=[self window:@"NotAKeyboard 设置" width:620 height:796];
  NSView*v=prefs.contentView;for(NSView*x in v.subviews.copy)[x removeFromSuperview];
- NSArray *items=@[@[@"login",@"登录后启动"],@[@"defaultBall",@"默认悬浮球（收起时保留悬浮球，防止键盘消失）"],@[@"ballDictate",@"悬浮球显示听写键（竖排双键胶囊）"],@[@"avoid",@"自动避让输入框"],@[@"fn",@"显示 F1 – F12 功能键行（26 键）"],@[@"sound",@"按键音"],@[@"closeOther",@"关闭其他软键盘"]];
- int y=708;
+ NSArray *items=@[@[@"login",@"登录后启动"],@[@"defaultBall",@"默认悬浮球（收起时保留悬浮球，防止键盘消失）"],@[@"ballDictate",@"悬浮胶囊显示听写键"],@[@"ballPad",@"悬浮胶囊显示触摸板键"],@[@"avoid",@"自动避让输入框"],@[@"fn",@"显示 F1 – F12 功能键行（26 键）"],@[@"sound",@"按键音"],@[@"closeOther",@"关闭其他软键盘"]];
+ int y=748;
  for(NSArray*a in items){
   NSSwitch*w=[[NSSwitch alloc]initWithFrame:NSMakeRect(540,y,52,30)];w.identifier=a[0];w.state=[a[0] isEqual:@"login"]?[[NSFileManager defaultManager] fileExistsAtPath:loginAgentURL().path]:[D boolForKey:a[0]];w.target=self;w.action=@selector(change:);[v addSubview:w];
   NSTextField*l=[NSTextField labelWithString:a[1]];l.font=[NSFont systemFontOfSize:16];l.frame=NSMakeRect(25,y+3,500,24);[v addSubview:l];y-=40;
@@ -1415,7 +1446,7 @@ static double padScaleForLevel(NSInteger lv){
 -(void)secure:(NSNotification*)n{sessionLocked=YES;probeToken=0;hidTouchActive=NO;[mt stop];guardingPress=NO;closeRightDevice();[kbView cancelAllTouches];[self watchEditor];[self hide];}
 -(void)awake:(NSNotification*)n{if(!sessionLocked)return;sessionLocked=NO;if(!ON(disableMT))[mt start];startRightDevice();if(ON(closeOther))[self syncOther:YES];[self watchEditor];[self checkHardware];AFTER(.25,if([self wantsBall]&&!self->panel.visible)[self enterBall];);}
 -(void)applicationDidFinishLaunching:(NSNotification*)note{
- [D registerDefaults:@{@"defaultBall":@YES,@"ballDictate":@YES,@"avoid":@YES,@"fn":@YES,@"alpha":@1,@"L":@1,@"P":@1,@"padSpeed":@2,@"glassBlur":@82,@"glassClear":@65}];
+ [D registerDefaults:@{@"defaultBall":@YES,@"ballDictate":@YES,@"ballPad":@YES,@"avoid":@YES,@"fn":@YES,@"alpha":@1,@"L":@1,@"P":@1,@"padSpeed":@2,@"glassBlur":@82,@"glassClear":@65}];
  fingers=[NSMutableDictionary new];
  nativeRole=[NSMutableDictionary new];
  ioQueue=dispatch_queue_create("com.vamlzy.notakeyboard.io",DISPATCH_QUEUE_SERIAL);
@@ -1474,7 +1505,13 @@ static double padScaleForLevel(NSInteger lv){
    NSPoint screenPt=[a->panel convertPointToScreen:NSMakePoint(n.x,a->panel.frame.size.height-n.y)];
    if([p isEqual:@"down"]){
     a->ballTouchId=tid;a->ballDragStart=screenPt;a->ballStartOrigin=a->panel.frame.origin;a->ballMoved=NO;
-    a->ballZone=(ON(ballDictate)&&n.y>=a->panel.frame.size.height*0.5)?2:1;
+    NSInteger zones[3];int zc=0;
+    zones[zc++]=1;
+    if(ON(ballDictate))zones[zc++]=2;
+    if(ON(ballPad))zones[zc++]=3;
+    int idx=(int)(n.y/(a->panel.frame.size.height/(double)zc));
+    if(idx<0)idx=0;if(idx>=zc)idx=zc-1;
+    a->ballZone=zones[idx];
     [a->kbView setBallActiveZone:a->ballZone];
    }else if([a->ballTouchId isEqual:tid]){
     if([p isEqual:@"move"]){
@@ -1493,6 +1530,9 @@ static double padScaleForLevel(NSInteger lv){
       if(z==2&&ON(ballDictate)){
        if(ON(sound))[a kbPlaySound];
        [a kbDictate];
+      }else if(z==3&&ON(ballPad)){
+       if(ON(sound))[a kbPlaySound];
+       [a exitBallToPad];
       }else{
        [a exitBall];
       }
@@ -1572,6 +1612,7 @@ static double padScaleForLevel(NSInteger lv){
    App *b=weak;if(!b)return;
    double now=NSProcessInfo.processInfo.systemUptime;
    if(b->sessionLocked||b->locked||b->minimized||!b->panel.visible||b->behind)return;
+   if((b->mode>=4&&ON(padOnly))||now-b->padTime<1.0)return;
    if(now-b->manualTime<.4||now-b->lastTap<.45||b->fingers.count||b->leftBtnDown||b->dragging)return;
    NSRect r=NSZeroRect;
    if(!focusedAt(NSEvent.mouseLocation,&r)){b->selected=NO;[b tuckBehind];}

@@ -419,7 +419,7 @@ static NSString *digitsOnly(NSString *s) {
     }
     BOOL chinese=NO;
     for(NSDictionary *v in cands) if([v[@"t"] rangeOfString:@"[一-鿿]" options:NSRegularExpressionSearch].location!=NSNotFound){chinese=YES;break;}
-    if(raw.length && (!chinese || pendingRaw.length>=5)){
+    if(raw.length){
         NSString *input=rimePrefix.length?pendingRaw:raw;
         NSMutableString *digits=[NSMutableString string];
         for(NSUInteger j=0;j<input.length;j++){
@@ -427,73 +427,76 @@ static NSString *digitsOnly(NSString *s) {
             char code=(ch>='2'&&ch<='9')?(char)ch:(ch<128?charToT9((char)ch):0);
             if(code)[digits appendFormat:@"%c",code];
         }
-        NSString *locked=[input componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"23456789"]].firstObject;
-        locked=[locked stringByReplacingOccurrencesOfString:@"'" withString:@" "];
-        locked=[locked stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-        sqlite3 *db=NULL; sqlite3_stmt *q=NULL;
-        NSString *path=[NSBundle.mainBundle pathForResource:@"words" ofType:@"db"];
-        if(path && sqlite3_open_v2(path.fileSystemRepresentation,&db,SQLITE_OPEN_READONLY,NULL)==SQLITE_OK &&
-           sqlite3_prepare_v2(db,"SELECT entries FROM words WHERE digits=?",-1,&q,NULL)==SQLITE_OK){
-            NSMutableArray *choices=[NSMutableArray array];
-            NSMutableSet *seen=[NSMutableSet set];
-            for(NSUInteger length=MIN(digits.length,48);length>0 && choices.count<80;length--){
-            sqlite3_reset(q);
-            NSString *key=[digits substringToIndex:length];
-            sqlite3_bind_text(q,1,key.UTF8String,-1,SQLITE_TRANSIENT);
-            if(sqlite3_step(q)==SQLITE_ROW){
-                NSData *data=[NSData dataWithBytes:sqlite3_column_blob(q,0) length:sqlite3_column_bytes(q,0)];
-                NSArray *rows=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        NSString *comment=cands.count?cands[0][@"c"]:@"";
+        BOOL partial=comment.length && pinyinToT9(comment).length<digits.length;
+        // Skip expensive SQLite fallback completely when Rime already produced a full Chinese match.
+        if(!chinese || (pendingRaw.length>=5 && (partial || !comment.length))){
+            NSString *locked=[input componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"23456789"]].firstObject;
+            locked=[locked stringByReplacingOccurrencesOfString:@"'" withString:@" "];
+            locked=[locked stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            sqlite3 *db=NULL; sqlite3_stmt *q=NULL;
+            NSString *path=[NSBundle.mainBundle pathForResource:@"words" ofType:@"db"];
+            if(path && sqlite3_open_v2(path.fileSystemRepresentation,&db,SQLITE_OPEN_READONLY,NULL)==SQLITE_OK &&
+               sqlite3_prepare_v2(db,"SELECT entries FROM words WHERE digits=?",-1,&q,NULL)==SQLITE_OK){
+                NSMutableArray *choices=[NSMutableArray array];
+                NSMutableSet *seen=[NSMutableSet set];
+                for(NSUInteger length=MIN(digits.length,48);length>0 && choices.count<80;length--){
+                    sqlite3_reset(q);
+                    NSString *key=[digits substringToIndex:length];
+                    sqlite3_bind_text(q,1,key.UTF8String,-1,SQLITE_TRANSIENT);
+                    if(sqlite3_step(q)==SQLITE_ROW){
+                        NSData *data=[NSData dataWithBytes:sqlite3_column_blob(q,0) length:sqlite3_column_bytes(q,0)];
+                        NSArray *rows=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
 
-                for(NSArray *row in rows){
-                    if(locked.length && ![row[1] hasPrefix:locked])continue;
-                    if(length<digits.length && ![pinyinToT9(row[1]) isEqual:key]) continue;
-                    if([seen containsObject:row[0]])continue;
-                    [seen addObject:row[0]];
-                    [choices addObject:@{@"t":row[0],@"c":row[1],@"tail":[digits substringFromIndex:length]}];
-                    if(choices.count>=80)break;
-                }
-                if(length==digits.length && choices.count)break;
-            }
-            }
-            // Join two complete entries when a longer phrase has no dictionary row.
-            if(choices.count && [choices[0][@"tail"] length] && digits.length<=48){
-                NSMutableArray *joined=[NSMutableArray array];
-                NSString *previous=nil;
-                NSArray *ends=nil;
-                for(NSDictionary *start in choices){
-                    NSString *tail=start[@"tail"];
-                    if(![tail isEqual:previous]){
-                        previous=tail; ends=nil;
-                        sqlite3_reset(q);
-                        sqlite3_bind_text(q,1,tail.UTF8String,-1,SQLITE_TRANSIENT);
-                        if(sqlite3_step(q)==SQLITE_ROW){
-                            NSData *data=[NSData dataWithBytes:sqlite3_column_blob(q,0) length:sqlite3_column_bytes(q,0)];
-                            ends=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                        for(NSArray *row in rows){
+                            if(locked.length && ![row[1] hasPrefix:locked])continue;
+                            if(length<digits.length && ![pinyinToT9(row[1]) isEqual:key]) continue;
+                            if([seen containsObject:row[0]])continue;
+                            [seen addObject:row[0]];
+                            [choices addObject:@{@"t":row[0],@"c":row[1],@"tail":[digits substringFromIndex:length]}];
+                            if(choices.count>=80)break;
                         }
+                        if(length==digits.length && choices.count)break;
                     }
-                    for(NSArray *end in ends){
-                        if(![pinyinToT9(end[1]) isEqual:tail])continue;
-                        NSString *word=[start[@"t"] stringByAppendingString:end[0]];
-                        if([seen containsObject:word])continue;
-                        [seen addObject:word];
-                        [joined addObject:@{@"t":word,@"c":[NSString stringWithFormat:@"%@ %@",start[@"c"],end[1]],@"tail":@""}];
-                        break;
-                    }
-                    if(joined.count>=6)break;
                 }
-                [joined addObjectsFromArray:choices];choices=joined;
+                // Join two complete entries when a longer phrase has no dictionary row.
+                if(choices.count && [choices[0][@"tail"] length] && digits.length<=48){
+                    NSMutableArray *joined=[NSMutableArray array];
+                    NSString *previous=nil;
+                    NSArray *ends=nil;
+                    for(NSDictionary *start in choices){
+                        NSString *tail=start[@"tail"];
+                        if(![tail isEqual:previous]){
+                            previous=tail; ends=nil;
+                            sqlite3_reset(q);
+                            sqlite3_bind_text(q,1,tail.UTF8String,-1,SQLITE_TRANSIENT);
+                            if(sqlite3_step(q)==SQLITE_ROW){
+                                NSData *data=[NSData dataWithBytes:sqlite3_column_blob(q,0) length:sqlite3_column_bytes(q,0)];
+                                ends=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                            }
+                        }
+                        for(NSArray *end in ends){
+                            if(![pinyinToT9(end[1]) isEqual:tail])continue;
+                            NSString *word=[start[@"t"] stringByAppendingString:end[0]];
+                            if([seen containsObject:word])continue;
+                            [seen addObject:word];
+                            [joined addObject:@{@"t":word,@"c":[NSString stringWithFormat:@"%@ %@",start[@"c"],end[1]],@"tail":@""}];
+                            break;
+                        }
+                        if(joined.count>=6)break;
+                    }
+                    [joined addObjectsFromArray:choices];choices=joined;
+                }
+                // Keep Rime learning and ordering unless its page covers only a prefix.
+                BOOL complete=choices.count && ![choices[0][@"tail"] length];
+                if(choices.count && (!chinese || (complete && (partial || (!comment.length && [choices[0][@"t"] length]>[cands[0][@"t"] length]))))){
+                    _offline=choices; _offlinePrefix=[chunkPrefix stringByAppendingString:rimePrefix];
+                    cands=choices; hasMore=NO;
+                }
             }
-            // Keep Rime learning and ordering unless its page covers only a prefix.
-            NSString *comment=cands.count?cands[0][@"c"]:@"";
-            BOOL complete=choices.count && ![choices[0][@"tail"] length];
-            BOOL partial=comment.length && pinyinToT9(comment).length<digits.length;
-            if(choices.count && (!chinese || (complete && (partial || (!comment.length && [choices[0][@"t"] length]>[cands[0][@"t"] length]))))){
-                _offline=choices; _offlinePrefix=[chunkPrefix stringByAppendingString:rimePrefix];
-                cands=choices; hasMore=NO;
-            }
+            if(q)sqlite3_finalize(q);
+            if(db)sqlite3_close(db);
         }
-        if(q)sqlite3_finalize(q);
-        if(db)sqlite3_close(db);
     }
     // Build human-readable pending pinyin display (prefer first candidate's comment, fallback to pendingRaw).
     NSString *displayPending = pendingRaw;
