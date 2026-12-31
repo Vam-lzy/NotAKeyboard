@@ -35,6 +35,7 @@
   - 增强防 Erhai 系统键盘锁死保护，异常退出或重新授权辅助功能时自动恢复系统键盘兜底；
   - 接入内置触控屏 HID 真实单指落点坐标（零额外权限、待机 0 功耗），解决打开网页/滑动页面误弹与点击输入框不弹问题；
   - 优化九宫格拼音防误上屏、防撞码与长句稳定性：移除导致九键撞码与长句重切分的 26 键拼写容错及单字母超级简拼规则，拼字中禁用上滑数字误上屏并禁止 Rime 数字键误选词；
+  - 支持可选万象语言模型（内置 `librime-octagram` 插件）：将 [wanxiang-lts-zh-hans.gram](https://github.com/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.gram) 放入 `~/Library/Application Support/NotAKeyboardNative/rime/` 并重启或重载词库即可自动启用九宫格长句语境纠错（未放置时自动保持轻量基线，零额外开销）；
   - 虚拟触摸板默认启用单指轻点确认与双指轻点右键，并整体优化触摸板、悬浮胶囊、音节栏/剪贴板列表及空格键的触控手势容差。
 
 ## 实机截图
