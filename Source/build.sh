@@ -33,9 +33,14 @@ cp ../ThirdParty/rime-ice/LICENSE "$app/Contents/Resources/RimeIce-LICENSE"
 cp -R "$rime_data/build" "$rime_data/opencc" "$app/Contents/Resources/rime/"
 cp "$rime_data/default.yaml" "$rime_data/default.custom.yaml" "$rime_data/t9.schema.yaml" "$rime_data/t9.custom.yaml" "$rime_data/melt_eng.schema.yaml" "$rime_data/melt_eng.custom.yaml" "$rime_data/custom_phrase.txt" "$app/Contents/Resources/rime/"
 
-# Thin arm64 librime into app bundle Frameworks
+# Thin arm64 librime (and optional octagram language-model plugin) into app bundle Frameworks
 lipo -thin arm64 "$rime_lib/librime.1.19.0.dylib" -output "$app/Contents/Frameworks/librime.1.dylib"
 install_name_tool -id "@rpath/librime.1.dylib" "$app/Contents/Frameworks/librime.1.dylib"
+if [ -f "$rime_lib/rime-plugins/librime-octagram.dylib" ]; then
+  mkdir -p "$app/Contents/Frameworks/rime-plugins"
+  lipo -thin arm64 "$rime_lib/rime-plugins/librime-octagram.dylib" -output "$app/Contents/Frameworks/rime-plugins/librime-octagram.dylib"
+  install_name_tool -id "@rpath/rime-plugins/librime-octagram.dylib" "$app/Contents/Frameworks/rime-plugins/librime-octagram.dylib"
+fi
 
 bin="$app/Contents/MacOS/NotAKeyboard"
 cc=(xcrun clang -arch arm64 -mmacosx-version-min=14.0)
@@ -45,6 +50,9 @@ cc=(xcrun clang -arch arm64 -mmacosx-version-min=14.0)
   -o "$bin"
 
 codesign --force --sign - "$app/Contents/Frameworks/librime.1.dylib"
+if [ -f "$app/Contents/Frameworks/rime-plugins/librime-octagram.dylib" ]; then
+  codesign --force --sign - "$app/Contents/Frameworks/rime-plugins/librime-octagram.dylib"
+fi
 xcrun clang++ -arch arm64 -mmacosx-version-min=14.0 -std=c++17 -fobjc-arc -fblocks -O2 MT20/Bridge.mm -framework Foundation -framework IOKit -o "$app/Contents/MacOS/NAKTrackpad"
 cp -R MT20 "$app/Contents/Resources/"
 if [[ -n "${NAK_MT_PROFILE:-}" || -n "${NAK_MT_IDENTITY:-}" ]]; then

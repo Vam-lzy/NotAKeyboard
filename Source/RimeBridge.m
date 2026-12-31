@@ -184,6 +184,40 @@ static NSString *digitsOnly(NSString *s) {
             }
         }
     }
+    // Auto-enable optional Wanxiang N-gram language model if user placed wanxiang-lts-zh-hans.gram
+    // in userDir (or sharedDir), and cleanly disable it if absent so baseline speed/accuracy stay intact.
+    NSString *gramName = @"wanxiang-lts-zh-hans.gram";
+    BOOL hasGram = [fm fileExistsAtPath:[_userDir stringByAppendingPathComponent:gramName]] ||
+                   [fm fileExistsAtPath:[_sharedDir stringByAppendingPathComponent:gramName]];
+    NSString *srcSchema = [srcBuild stringByAppendingPathComponent:@"t9.schema.yaml"];
+    NSString *dstSchema = [dstBuild stringByAppendingPathComponent:@"t9.schema.yaml"];
+    NSString *cur = [NSString stringWithContentsOfFile:dstSchema encoding:NSUTF8StringEncoding error:nil];
+    BOOL enabledNow = [cur containsString:@"wanxiang-lts-zh-hans"];
+    if (hasGram && !enabledNow) {
+        NSString *base = [NSString stringWithContentsOfFile:srcSchema encoding:NSUTF8StringEncoding error:nil] ?: cur;
+        if (base.length) {
+            NSString *gramBlock = @"grammar:\n"
+                                   "  language: wanxiang-lts-zh-hans\n"
+                                   "  collocation_max_length: 5\n"
+                                   "  collocation_min_length: 2\n"
+                                   "  collocation_penalty: -22\n"
+                                   "  non_collocation_penalty: -22\n"
+                                   "  weak_collocation_penalty: -32\n"
+                                   "  rear_penalty: -26\n"
+                                   "translator:\n"
+                                   "  contextual_suggestions: true\n"
+                                   "  max_homophones: 7\n"
+                                   "  max_homographs: 7\n";
+            NSRange tr = [base rangeOfString:@"\ntranslator:\n"];
+            if (tr.location != NSNotFound) {
+                NSString *patched = [base stringByReplacingCharactersInRange:tr withString:[@"\n" stringByAppendingString:gramBlock]];
+                [patched writeToFile:dstSchema atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            }
+        }
+    } else if (!hasGram && enabledNow && [fm fileExistsAtPath:srcSchema]) {
+        [fm removeItemAtPath:dstSchema error:nil];
+        [fm copyItemAtPath:srcSchema toPath:dstSchema error:nil];
+    }
 }
 
 - (NSString *)userPhrasePath {
