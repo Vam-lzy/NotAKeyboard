@@ -198,9 +198,9 @@ static KBKeyDef *KU(NSString *k, CGFloat w) { return K(k, k, nil, nil, w, KBKeyS
     static NSArray *rows;
     if (!rows) {
         rows = @[
-            @[K(@"t1",@"分词",@"1",nil,1.0,KBKeyStyleNormal), K(@"t2",@"ABC",@"2",nil,1.0,KBKeyStyleNormal), K(@"t3",@"DEF",@"3",nil,1.0,KBKeyStyleNormal), KU(@"⌫",1.0)],
-            @[K(@"t4",@"GHI",@"4",nil,1.0,KBKeyStyleNormal), K(@"t5",@"JKL",@"5",nil,1.0,KBKeyStyleNormal), K(@"t6",@"MNO",@"6",nil,1.0,KBKeyStyleNormal), KU(@"重输",1.0)],
-            @[K(@"t7",@"PQRS",@"7",nil,1.0,KBKeyStyleNormal), K(@"t8",@"TUV",@"8",nil,1.0,KBKeyStyleNormal), K(@"t9",@"WXYZ",@"9",nil,1.0,KBKeyStyleNormal), KN(@"0")],
+            @[K(@"t1",@"分词",@"1",nil,1.16,KBKeyStyleNormal), K(@"t2",@"ABC",@"2",nil,1.16,KBKeyStyleNormal), K(@"t3",@"DEF",@"3",nil,1.16,KBKeyStyleNormal), KU(@"⌫",0.76)],
+            @[K(@"t4",@"GHI",@"4",nil,1.16,KBKeyStyleNormal), K(@"t5",@"JKL",@"5",nil,1.16,KBKeyStyleNormal), K(@"t6",@"MNO",@"6",nil,1.16,KBKeyStyleNormal), KU(@"重输",0.76)],
+            @[K(@"t7",@"PQRS",@"7",nil,1.16,KBKeyStyleNormal), K(@"t8",@"TUV",@"8",nil,1.16,KBKeyStyleNormal), K(@"t9",@"WXYZ",@"9",nil,1.16,KBKeyStyleNormal), K(@"0",@"0",nil,nil,0.76,KBKeyStyleNormal)],
             @[KU(@"符号",1.0), KU(@"123",1.0), K(@"空格",@"空格",nil,nil,1.7,KBKeyStyleSpace), K(@"↵",@"↵",nil,nil,1.0,KBKeyStyleReturn)],
             @[KU(@"中/英",1.0), KU(@"←",1.0), KU(@"↑",1.0), KU(@"↓",1.0), KU(@"→",1.0)]
         ];
@@ -212,9 +212,9 @@ static KBKeyDef *KU(NSString *k, CGFloat w) { return K(k, k, nil, nil, w, KBKeyS
     static NSArray *rows;
     if (!rows) {
         rows = @[
-            @[K(@"t1",@"分词",@"1",nil,1.0,KBKeyStyleNormal), K(@"t2",@"ABC",@"2",nil,1.0,KBKeyStyleNormal), K(@"t3",@"DEF",@"3",nil,1.0,KBKeyStyleNormal), KU(@"⌫",1.0)],
-            @[K(@"t4",@"GHI",@"4",nil,1.0,KBKeyStyleNormal), K(@"t5",@"JKL",@"5",nil,1.0,KBKeyStyleNormal), K(@"t6",@"MNO",@"6",nil,1.0,KBKeyStyleNormal), KU(@"重输",1.0)],
-            @[K(@"t7",@"PQRS",@"7",nil,1.0,KBKeyStyleNormal), K(@"t8",@"TUV",@"8",nil,1.0,KBKeyStyleNormal), K(@"t9",@"WXYZ",@"9",nil,1.0,KBKeyStyleNormal), KN(@"0")]
+            @[K(@"t1",@"分词",@"1",nil,1.17,KBKeyStyleNormal), K(@"t2",@"ABC",@"2",nil,1.17,KBKeyStyleNormal), K(@"t3",@"DEF",@"3",nil,1.17,KBKeyStyleNormal), KU(@"⌫",0.74)],
+            @[K(@"t4",@"GHI",@"4",nil,1.17,KBKeyStyleNormal), K(@"t5",@"JKL",@"5",nil,1.17,KBKeyStyleNormal), K(@"t6",@"MNO",@"6",nil,1.17,KBKeyStyleNormal), KU(@"重输",0.74)],
+            @[K(@"t7",@"PQRS",@"7",nil,1.17,KBKeyStyleNormal), K(@"t8",@"TUV",@"8",nil,1.17,KBKeyStyleNormal), K(@"t9",@"WXYZ",@"9",nil,1.17,KBKeyStyleNormal), K(@"0",@"0",nil,nil,0.74,KBKeyStyleNormal)]
         ];
     }
     return rows;

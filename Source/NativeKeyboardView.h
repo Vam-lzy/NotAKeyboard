@@ -24,7 +24,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)kbClipboardTogglePin:(NSString *)text;
 - (void)kbClipboardDelete:(NSString *)text fromPinned:(BOOL)pinned;
 - (void)kbClipboardClearHistory;
-- (void)kbPadLayoutChanged:(CGRect)pad left:(CGRect)left right:(CGRect)right soloBtn:(CGRect)soloBtn resize:(CGRect)resize;
+- (void)kbPadLayoutChanged:(CGRect)pad left:(CGRect)left space:(CGRect)space right:(CGRect)right soloBtn:(CGRect)soloBtn resize:(CGRect)resize;
 @end
 
 @interface NativeKeyboardView : NSView

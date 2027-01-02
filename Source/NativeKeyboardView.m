@@ -73,6 +73,7 @@ static const NSTimeInterval SleepHoldDuration=1.5;
     NSInteger _ballActiveZone; // 0=none, 1=keyboard/single, 2=dictate, 3=pad
     BOOL _dictating;
     BOOL _padLeftPressed;
+    BOOL _padSpacePressed;
     BOOL _padRightPressed;
 
     // Input & Layer state
@@ -109,6 +110,7 @@ static const NSTimeInterval SleepHoldDuration=1.5;
     CGRect _candRect;
     CGRect _padRect;
     CGRect _padLeftRect;
+    CGRect _padSpaceRect;
     CGRect _padRightRect;
     CGRect _padSoloBtnRect;
     CGRect _padResizeRect;
@@ -300,6 +302,7 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
 
 - (void)setPadButton:(NSString *)key pressed:(BOOL)pressed {
     if ([key isEqual:@"padLeft"]) _padLeftPressed = pressed;
+    else if ([key isEqual:@"padSpace"]) _padSpacePressed = pressed;
     else if ([key isEqual:@"padRight"]) _padRightPressed = pressed;
     [self setNeedsDisplay:YES];
 }
@@ -396,6 +399,7 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
 - (BOOL)isKeyPressed:(NSString *)kid {
     if (!kid.length) return NO;
     if ([kid isEqual:@"padLeft"]) return _padLeftPressed;
+    if ([kid isEqual:@"padSpace"]) return _padSpacePressed;
     if ([kid isEqual:@"padRight"]) return _padRightPressed;
     for (KBTouch *t in _touches.allValues) {
         if (!t.scrolled && !t.didLongCand && [t.kid isEqual:kid]) {
@@ -419,7 +423,7 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
     [_symItems removeAllObjects];
     [_moreItems removeAllObjects];
     [_menuItems removeAllObjects];
-    _barRect = _candRect = _padRect = _padLeftRect = _padRightRect = _padSoloBtnRect = _padResizeRect = _heightGripRect = _wordAreaRect = _moreWordsRect = _railRect = _symGridRect = _menuRect = CGRectZero;
+    _barRect = _candRect = _padRect = _padLeftRect = _padSpaceRect = _padRightRect = _padSoloBtnRect = _padResizeRect = _heightGripRect = _wordAreaRect = _moreWordsRect = _railRect = _symGridRect = _menuRect = CGRectZero;
     _railMaxScrollY = 0;
     _symMaxScrollY = 0;
 
@@ -428,7 +432,7 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
     if (W < 20 || H < 20) return;
 
     if (_minimized) {
-        [self.delegate kbPadLayoutChanged:CGRectZero left:CGRectZero right:CGRectZero soloBtn:CGRectZero resize:CGRectZero];
+        [self.delegate kbPadLayoutChanged:CGRectZero left:CGRectZero space:CGRectZero right:CGRectZero soloBtn:CGRectZero resize:CGRectZero];
         return;
     }
 
@@ -452,14 +456,14 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
         CGFloat gw = MAX(72, W * 0.14), gh = 16;
         _heightGripRect = CGRectMake((W - gw) * 0.5, _atTop ? H - gh : 0, gw, gh);
     } else {
-        _padResizeRect = CGRectMake(W - 36, H - 36, 36, 36);
+        _padResizeRect = CGRectMake(W - 26, H - 26, 26, 26);
     }
 
     // Solo Touchpad mode
     if (solo) {
         CGFloat py = CGRectGetMaxY(_barRect) + 4;
         _padRect = CGRectMake(padX, py, W - padX * 2, MAX(40, H - py - padBot));
-        [self layoutPadButtonsInRect:_padRect reserveResize:YES];
+        [self layoutPadButtonsInRect:_padRect reserveResize:YES showSpace:YES];
         if (_openMenu.length) [self layoutDropdownMenu];
         [self notifyPadLayout];
         return;
@@ -472,7 +476,7 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
         CGFloat padH = MAX(105, H * 0.325);
         CGFloat padY = H - padBot - padH;
         _padRect = CGRectMake(padX, padY, W - padX * 2, padH);
-        [self layoutPadButtonsInRect:_padRect reserveResize:YES];
+        [self layoutPadButtonsInRect:_padRect reserveResize:YES showSpace:NO];
         CGFloat sw = 68, sh = 24;
         _padSoloBtnRect = CGRectMake(CGRectGetMaxX(_padRect) - sw - 8, _padRect.origin.y + 8, sw, sh);
         contentBottom = padY - 6;
@@ -599,20 +603,31 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
     }
 }
 
-- (void)layoutPadButtonsInRect:(CGRect)padR reserveResize:(BOOL)resv {
+- (void)layoutPadButtonsInRect:(CGRect)padR reserveResize:(BOOL)resv showSpace:(BOOL)showSpace {
+    (void)resv;
     CGFloat bh = MAX(36, MIN(56, padR.size.height * 0.22));
-    CGFloat usableW = resv ? MAX(80, padR.size.width - 36) : padR.size.width;
-    CGFloat half = usableW * 0.5;
+    CGFloat usableW = padR.size.width;
     CGFloat by = CGRectGetMaxY(padR) - bh;
-    _padLeftRect = CGRectMake(padR.origin.x, by, half, bh);
-    _padRightRect = CGRectMake(padR.origin.x + half, by, half, bh);
+    if (showSpace) {
+        // 28% Left / 44% Space / 28% Right in solo touchpad mode
+        CGFloat sideW = floor(usableW * 0.28);
+        CGFloat midW = usableW - sideW * 2;
+        _padLeftRect = CGRectMake(padR.origin.x, by, sideW, bh);
+        _padSpaceRect = CGRectMake(CGRectGetMaxX(_padLeftRect), by, midW, bh);
+        _padRightRect = CGRectMake(CGRectGetMaxX(_padSpaceRect), by, sideW, bh);
+    } else {
+        CGFloat half = usableW * 0.5;
+        _padLeftRect = CGRectMake(padR.origin.x, by, half, bh);
+        _padSpaceRect = CGRectZero;
+        _padRightRect = CGRectMake(padR.origin.x + half, by, half, bh);
+    }
 }
 
 - (void)notifyPadLayout {
     if (_openMenu.length > 0 || _minimized || _delPopVisible || _popVisible) {
-        [self.delegate kbPadLayoutChanged:CGRectZero left:CGRectZero right:CGRectZero soloBtn:CGRectZero resize:_padResizeRect];
+        [self.delegate kbPadLayoutChanged:CGRectZero left:CGRectZero space:CGRectZero right:CGRectZero soloBtn:CGRectZero resize:_padResizeRect];
     } else {
-        [self.delegate kbPadLayoutChanged:_padRect left:_padLeftRect right:_padRightRect soloBtn:_padSoloBtnRect resize:_padResizeRect];
+        [self.delegate kbPadLayoutChanged:_padRect left:_padLeftRect space:_padSpaceRect right:_padRightRect soloBtn:_padSoloBtnRect resize:_padResizeRect];
     }
 }
 
@@ -808,11 +823,13 @@ static inline CGFloat W_OF(CGRect r) { return r.size.width; }
 - (void)layoutNineFloatInRect:(CGRect)r gap:(CGFloat)gap {
     CGFloat rowH = (r.size.height - gap * 3) / 4.0;
     CGFloat top3H = rowH * 3 + gap * 2;
-    CGFloat colW = (r.size.width - gap * 4) / 5.0;
+    // Narrower left/right side rails (0.74 each) and wider center 3x3 T9 keys (1.17 each) -> 14.8% : 23.4%x3 : 14.8%
+    CGFloat availW = r.size.width - gap * 4;
+    CGFloat railW = availW * (0.74 / 4.99);
 
-    [self layoutSideRailInRect:CGRectMake(r.origin.x, r.origin.y, colW, top3H) visibleRows:3 gap:gap];
+    [self layoutSideRailInRect:CGRectMake(r.origin.x, r.origin.y, railW, top3H) visibleRows:3 gap:gap];
 
-    CGRect mainR = CGRectMake(r.origin.x + colW + gap, r.origin.y, r.size.width - colW - gap, top3H);
+    CGRect mainR = CGRectMake(r.origin.x + railW + gap, r.origin.y, r.size.width - railW - gap, top3H);
     [self layoutKeyRows:[KeyboardData nineFloatMainRows] inRect:mainR gap:gap target:_mainItems];
 
     CGRect botR = CGRectMake(r.origin.x, r.origin.y + top3H + gap, r.size.width, rowH);
@@ -825,7 +842,7 @@ static inline CGFloat W_OF(CGRect r) { return r.size.width; }
     CGRect leftW = CGRectMake(r.origin.x, r.origin.y, wingW, r.size.height);
     CGRect rightW = CGRectMake(CGRectGetMaxX(r) - wingW, r.origin.y, wingW, r.size.height);
     _padRect = CGRectMake(CGRectGetMaxX(leftW) + wingGap, r.origin.y, rightW.origin.x - CGRectGetMaxX(leftW) - wingGap * 2, r.size.height);
-    [self layoutPadButtonsInRect:_padRect reserveResize:NO];
+    [self layoutPadButtonsInRect:_padRect reserveResize:NO showSpace:NO];
 
     // Left wing: 4 rows (rail + 3-col numpad) + 1 bottom row
     CGFloat rowH = (leftW.size.height - gap * 4) / 5.0;
@@ -846,7 +863,7 @@ static inline CGFloat W_OF(CGRect r) { return r.size.width; }
     CGRect leftW = CGRectMake(r.origin.x, r.origin.y, wingW, r.size.height);
     CGRect rightW = CGRectMake(CGRectGetMaxX(r) - wingW, r.origin.y, wingW, r.size.height);
     _padRect = CGRectMake(CGRectGetMaxX(leftW) + wingGap, r.origin.y, rightW.origin.x - CGRectGetMaxX(leftW) - wingGap * 2, r.size.height);
-    [self layoutPadButtonsInRect:_padRect reserveResize:NO];
+    [self layoutPadButtonsInRect:_padRect reserveResize:NO showSpace:NO];
     [self layoutKeyRows:[KeyboardData qwertySplitLeftRows] inRect:leftW gap:gap target:_mainItems];
     [self layoutKeyRows:[KeyboardData qwertySplitRightRows] inRect:rightW gap:gap target:_mainItems];
 }
@@ -1332,7 +1349,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
     else if (it.isSymCell) { fs = MAX(16, MIN(22, r.size.height * 0.52)); }
     else if (it.isNavArrow) { fs = MAX(18, MIN(25, r.size.height * 0.46)); fw = NSFontWeightSemibold; }
     else if (it.style == KBKeyStyleSpace) { fs = MAX(12, MIN(15, r.size.height * 0.30)); }
-    else if (it.style == KBKeyStyleSyllable) { fs = MAX(14, MIN(19, r.size.height * 0.38)); fw = NSFontWeightSemibold; }
+    else if (it.style == KBKeyStyleSyllable) { fs = MAX(11.5, MIN(18, MIN(r.size.height * 0.38, r.size.width * 0.25))); fw = NSFontWeightSemibold; }
     else if (it.label.length >= 3) { fs = MAX(12, MIN(17, MIN(r.size.height * 0.34, r.size.width * 0.24))); }
     else { fs = MAX(14, MIN(22, r.size.height * 0.44)); }
 
@@ -1486,16 +1503,23 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         CGRect touchArea = CGRectMake(_padRect.origin.x, _padRect.origin.y, _padRect.size.width, _padRect.size.height - _padLeftRect.size.height);
         [self drawTintedSymbol:@"cursorarrow" inRect:touchArea pt:24 weight:NSFontWeightMedium color:th.padText];
 
-        // Left / Right mouse buttons
+        // Left / [Space] / Right mouse buttons
         if (!CGRectIsEmpty(_padLeftRect)) {
             [th.padBorder setFill];
             NSRectFill(CGRectMake(_padRect.origin.x + 1, _padLeftRect.origin.y, _padRect.size.width - 2, 1));
             fillRoundRect(ctx, CGRectInset(_padLeftRect, 2, 2), 9, _padLeftPressed ? th.pressedBg : th.padClickBg);
             [self drawCenteredText:@"左键" inRect:_padLeftRect font:[NSFont systemFontOfSize:14 weight:NSFontWeightMedium] color:(_padLeftPressed ? NSColor.whiteColor : th.utilText)];
+            if (!CGRectIsEmpty(_padSpaceRect)) {
+                fillRoundRect(ctx, CGRectInset(_padSpaceRect, 2, 2), 9, _padSpacePressed ? th.pressedBg : th.padClickBg);
+                [self drawCenteredText:@"空格" inRect:_padSpaceRect font:[NSFont systemFontOfSize:14 weight:NSFontWeightMedium] color:(_padSpacePressed ? NSColor.whiteColor : th.utilText)];
+            }
             fillRoundRect(ctx, CGRectInset(_padRightRect, 2, 2), 9, _padRightPressed ? th.pressedBg : th.padClickBg);
             [self drawCenteredText:@"右键" inRect:_padRightRect font:[NSFont systemFontOfSize:14 weight:NSFontWeightMedium] color:(_padRightPressed ? NSColor.whiteColor : th.utilText)];
             [th.padBorder setFill];
             NSRectFill(CGRectMake(CGRectGetMaxX(_padLeftRect), _padLeftRect.origin.y + 4, 1, _padLeftRect.size.height - 8));
+            if (!CGRectIsEmpty(_padSpaceRect)) {
+                NSRectFill(CGRectMake(CGRectGetMaxX(_padSpaceRect), _padSpaceRect.origin.y + 4, 1, _padSpaceRect.size.height - 8));
+            }
         }
 
         // "仅触摸板" pill in combo mode
@@ -1546,9 +1570,9 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
     // Resize corner grip (floating)
     if (!CGRectIsEmpty(_padResizeRect)) {
         NSBezierPath *tri = [NSBezierPath bezierPath];
-        [tri moveToPoint:CGPointMake(CGRectGetMaxX(_padResizeRect), _padResizeRect.origin.y + 8)];
+        [tri moveToPoint:CGPointMake(CGRectGetMaxX(_padResizeRect), _padResizeRect.origin.y + 4)];
         [tri lineToPoint:CGPointMake(CGRectGetMaxX(_padResizeRect), CGRectGetMaxY(_padResizeRect))];
-        [tri lineToPoint:CGPointMake(_padResizeRect.origin.x + 8, CGRectGetMaxY(_padResizeRect))];
+        [tri lineToPoint:CGPointMake(_padResizeRect.origin.x + 4, CGRectGetMaxY(_padResizeRect))];
         [tri closePath];
         [[th.pillBg colorWithAlphaComponent:0.85] setFill];
         [tri fill];

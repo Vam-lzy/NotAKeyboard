@@ -419,14 +419,15 @@ static NSString *digitsOnly(NSString *s) {
     }
     BOOL chinese=NO;
     for(NSDictionary *v in cands) if([v[@"t"] rangeOfString:@"[一-鿿]" options:NSRegularExpressionSearch].location!=NSNotFound){chinese=YES;break;}
+    NSMutableString *pendingDigits=[NSMutableString string];
     if(raw.length){
         NSString *input=rimePrefix.length?pendingRaw:raw;
-        NSMutableString *digits=[NSMutableString string];
         for(NSUInteger j=0;j<input.length;j++){
             unichar ch=[input characterAtIndex:j];
             char code=(ch>='2'&&ch<='9')?(char)ch:(ch<128?charToT9((char)ch):0);
-            if(code)[digits appendFormat:@"%c",code];
+            if(code)[pendingDigits appendFormat:@"%c",code];
         }
+        NSString *digits=pendingDigits;
         NSString *comment=cands.count?cands[0][@"c"]:@"";
         BOOL partial=comment.length && pinyinToT9(comment).length<digits.length;
         // Skip expensive SQLite fallback completely when Rime already produced a full Chinese match.
@@ -457,6 +458,27 @@ static NSString *digitsOnly(NSString *s) {
                             if(choices.count>=80)break;
                         }
                         if(length==digits.length && choices.count)break;
+                    }
+                }
+                // Pass 2: if Rime had no Chinese candidates and strict full-pinyin prefix matched nothing
+                // (e.g. mistyped/double-tapped leading key or 4+ key jianpin), allow words.db prefix entries
+                // down to single-key so the candidate bar never goes blank.
+                if(!chinese && !choices.count && digits.length){
+                    for(NSUInteger length=MIN(digits.length,48);length>0 && choices.count<40;length--){
+                        sqlite3_reset(q);
+                        NSString *key=[digits substringToIndex:length];
+                        sqlite3_bind_text(q,1,key.UTF8String,-1,SQLITE_TRANSIENT);
+                        if(sqlite3_step(q)==SQLITE_ROW){
+                            NSData *data=[NSData dataWithBytes:sqlite3_column_blob(q,0) length:sqlite3_column_bytes(q,0)];
+                            NSArray *rows=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                            for(NSArray *row in rows){
+                                if(locked.length && ![row[1] hasPrefix:locked])continue;
+                                if([seen containsObject:row[0]])continue;
+                                [seen addObject:row[0]];
+                                [choices addObject:@{@"t":row[0],@"c":row[1],@"tail":[digits substringFromIndex:length]}];
+                                if(choices.count>=40)break;
+                            }
+                        }
                     }
                 }
                 // Join two complete entries when a longer phrase has no dictionary row.
@@ -490,6 +512,16 @@ static NSString *digitsOnly(NSString *s) {
                 // Keep Rime learning and ordering unless its page covers only a prefix.
                 BOOL complete=choices.count && ![choices[0][@"tail"] length];
                 if(choices.count && (!chinese || (complete && (partial || (!comment.length && [choices[0][@"t"] length]>[cands[0][@"t"] length]))))){
+                    if(!chinese && cands.count){
+                        NSUInteger insertAt=MIN(choices.count,(NSUInteger)4);
+                        for(NSDictionary *v in cands){
+                            NSString *t=v[@"t"];
+                            if(t.length && ![seen containsObject:t]){
+                                [seen addObject:t];
+                                [choices insertObject:@{@"t":t,@"c":v[@"c"]?:@"",@"tail":@""} atIndex:insertAt++];
+                            }
+                        }
+                    }
                     _offline=choices; _offlinePrefix=[chunkPrefix stringByAppendingString:rimePrefix];
                     cands=choices; hasMore=NO;
                 }
@@ -499,7 +531,8 @@ static NSString *digitsOnly(NSString *s) {
         }
     }
     // Build human-readable pending pinyin display (prefer first candidate's comment, fallback to pendingRaw).
-    NSString *displayPending = pendingRaw;
+    NSString *pendingSource = pendingRaw.length ? pendingRaw : (rimePrefix.length ? @"" : raw);
+    NSString *displayPending = pendingSource;
     if (cands.count > 0) {
         NSString *firstComment = cands[0][@"c"];
         if (firstComment.length > 0) {
@@ -510,25 +543,39 @@ static NSString *digitsOnly(NSString *s) {
     NSString *totalPrefix = [chunkPrefix stringByAppendingString:rimePrefix];
     if([displayPending rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet].location!=NSNotFound)
         displayPending=syllables.firstObject?:@"";
-    // Never lose the remainder of a partially matched input in the preedit.
-    NSString *remaining=digitsOnly(pendingRaw);
-    if(remaining.length && [remaining isEqual:pendingRaw]){
-        NSString *used=pinyinToT9(displayPending);
-        if(used.length<remaining.length && [remaining hasPrefix:used]){
-            NSString *tail=[remaining substringFromIndex:used.length];
-            NSMutableString *suffix=[NSMutableString string];
-            while(tail.length){
-                NSString *best=nil;
-                for(NSArray *pair in _t9Syllables){
-                    NSString *code=pair[1];
-                    if(code.length && [tail hasPrefix:code] && code.length>pinyinToT9(best?:@"").length)best=pair[0];
-                }
-                if(!best){[suffix appendFormat:@"’%@",tail];break;}
-                [suffix appendFormat:@"’%@",best];
-                tail=[tail substringFromIndex:pinyinToT9(best).length];
-            }
-            displayPending=[displayPending stringByAppendingString:suffix];
+    // Never lose the remainder of a partially matched input in the preedit (including after delimiter `'` or offline prefix).
+    NSString *offlineTail = (_offline.count > 0) ? _offline[0][@"tail"] : nil;
+    NSString *unmatchedTail = nil;
+    if (offlineTail.length > 0) {
+        unmatchedTail = offlineTail;
+    } else if (pendingDigits.length > 0) {
+        NSString *used = pinyinToT9(displayPending);
+        if (used.length < pendingDigits.length && [pendingDigits hasPrefix:used]) {
+            unmatchedTail = [pendingDigits substringFromIndex:used.length];
         }
+    }
+    if (unmatchedTail.length > 0) {
+        NSMutableString *suffix = [NSMutableString string];
+        NSString *tail = unmatchedTail;
+        while (tail.length) {
+            NSString *best = nil;
+            for (NSArray *pair in _t9Syllables) {
+                NSString *code = pair[1];
+                if (code.length && [tail hasPrefix:code] && code.length > pinyinToT9(best ?: @"").length) best = pair[0];
+            }
+            if (!best) {
+                if (displayPending.length > 0 || suffix.length > 0) [suffix appendFormat:@"’%@", tail];
+                else [suffix appendString:tail];
+                break;
+            }
+            if (displayPending.length > 0 || suffix.length > 0) [suffix appendFormat:@"’%@", best];
+            else [suffix appendString:best];
+            tail = [tail substringFromIndex:pinyinToT9(best).length];
+        }
+        displayPending = [displayPending stringByAppendingString:suffix];
+    }
+    if (!displayPending.length && (pendingSource.length || raw.length)) {
+        displayPending = pendingSource.length ? pendingSource : raw;
     }
     BOOL active = (raw.length > 0 || chunkPrefix.length > 0);
 
