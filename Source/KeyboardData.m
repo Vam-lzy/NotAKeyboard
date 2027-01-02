@@ -186,10 +186,9 @@ static KBKeyDef *KU(NSString *k, CGFloat w) { return K(k, k, nil, nil, w, KBKeyS
     static NSArray *row;
     if (!row) {
         row = @[
-            K(@"地球",@"",nil,@"globe",1.0,KBKeyStyleUtil),
             K(@"control",@"⌃",@"control",nil,1.0,KBKeyStyleMod),
             K(@"option",@"⌥",@"option",nil,1.0,KBKeyStyleMod),
-            K(@"command",@"⌘",@"command",nil,1.0,KBKeyStyleMod)
+            K(@"command",@"⌘",@"command",nil,1.2,KBKeyStyleMod)
         ];
     }
     return row;
@@ -199,9 +198,9 @@ static KBKeyDef *KU(NSString *k, CGFloat w) { return K(k, k, nil, nil, w, KBKeyS
     static NSArray *rows;
     if (!rows) {
         rows = @[
-            @[K(@"t1",@"分词",@"1",nil,1.0,KBKeyStyleNormal), K(@"t2",@"ABC",@"2",nil,1.0,KBKeyStyleNormal), K(@"t3",@"DEF",@"3",nil,1.0,KBKeyStyleNormal), KU(@"⌫",1.0)],
-            @[K(@"t4",@"GHI",@"4",nil,1.0,KBKeyStyleNormal), K(@"t5",@"JKL",@"5",nil,1.0,KBKeyStyleNormal), K(@"t6",@"MNO",@"6",nil,1.0,KBKeyStyleNormal), KU(@"重输",1.0)],
-            @[K(@"t7",@"PQRS",@"7",nil,1.0,KBKeyStyleNormal), K(@"t8",@"TUV",@"8",nil,1.0,KBKeyStyleNormal), K(@"t9",@"WXYZ",@"9",nil,1.0,KBKeyStyleNormal), KN(@"0")],
+            @[K(@"t1",@"分词",@"1",nil,1.16,KBKeyStyleNormal), K(@"t2",@"ABC",@"2",nil,1.16,KBKeyStyleNormal), K(@"t3",@"DEF",@"3",nil,1.16,KBKeyStyleNormal), KU(@"⌫",0.76)],
+            @[K(@"t4",@"GHI",@"4",nil,1.16,KBKeyStyleNormal), K(@"t5",@"JKL",@"5",nil,1.16,KBKeyStyleNormal), K(@"t6",@"MNO",@"6",nil,1.16,KBKeyStyleNormal), KU(@"重输",0.76)],
+            @[K(@"t7",@"PQRS",@"7",nil,1.16,KBKeyStyleNormal), K(@"t8",@"TUV",@"8",nil,1.16,KBKeyStyleNormal), K(@"t9",@"WXYZ",@"9",nil,1.16,KBKeyStyleNormal), K(@"0",@"0",nil,nil,0.76,KBKeyStyleNormal)],
             @[KU(@"符号",1.0), KU(@"123",1.0), K(@"空格",@"空格",nil,nil,1.7,KBKeyStyleSpace), K(@"↵",@"↵",nil,nil,1.0,KBKeyStyleReturn)],
             @[KU(@"中/英",1.0), KU(@"←",1.0), KU(@"↑",1.0), KU(@"↓",1.0), KU(@"→",1.0)]
         ];
@@ -213,9 +212,9 @@ static KBKeyDef *KU(NSString *k, CGFloat w) { return K(k, k, nil, nil, w, KBKeyS
     static NSArray *rows;
     if (!rows) {
         rows = @[
-            @[K(@"t1",@"分词",@"1",nil,1.0,KBKeyStyleNormal), K(@"t2",@"ABC",@"2",nil,1.0,KBKeyStyleNormal), K(@"t3",@"DEF",@"3",nil,1.0,KBKeyStyleNormal), KU(@"⌫",1.0)],
-            @[K(@"t4",@"GHI",@"4",nil,1.0,KBKeyStyleNormal), K(@"t5",@"JKL",@"5",nil,1.0,KBKeyStyleNormal), K(@"t6",@"MNO",@"6",nil,1.0,KBKeyStyleNormal), KU(@"重输",1.0)],
-            @[K(@"t7",@"PQRS",@"7",nil,1.0,KBKeyStyleNormal), K(@"t8",@"TUV",@"8",nil,1.0,KBKeyStyleNormal), K(@"t9",@"WXYZ",@"9",nil,1.0,KBKeyStyleNormal), KN(@"0")]
+            @[K(@"t1",@"分词",@"1",nil,1.17,KBKeyStyleNormal), K(@"t2",@"ABC",@"2",nil,1.17,KBKeyStyleNormal), K(@"t3",@"DEF",@"3",nil,1.17,KBKeyStyleNormal), KU(@"⌫",0.74)],
+            @[K(@"t4",@"GHI",@"4",nil,1.17,KBKeyStyleNormal), K(@"t5",@"JKL",@"5",nil,1.17,KBKeyStyleNormal), K(@"t6",@"MNO",@"6",nil,1.17,KBKeyStyleNormal), KU(@"重输",0.74)],
+            @[K(@"t7",@"PQRS",@"7",nil,1.17,KBKeyStyleNormal), K(@"t8",@"TUV",@"8",nil,1.17,KBKeyStyleNormal), K(@"t9",@"WXYZ",@"9",nil,1.17,KBKeyStyleNormal), K(@"0",@"0",nil,nil,0.74,KBKeyStyleNormal)]
         ];
     }
     return rows;
@@ -225,12 +224,11 @@ static KBKeyDef *KU(NSString *k, CGFloat w) { return K(k, k, nil, nil, w, KBKeyS
     static NSArray *row;
     if (!row) {
         row = @[
-            K(@"地球",@"",nil,@"globe",1.0,KBKeyStyleUtil),
             KU(@"符号",1.0),
             KU(@"123",1.0),
-            K(@"空格",@"空格",nil,nil,1.7,KBKeyStyleSpace),
+            K(@"空格",@"空格",nil,nil,2.5,KBKeyStyleSpace),
             KU(@"中/英",1.0),
-            K(@"↵",@"↵",nil,nil,1.0,KBKeyStyleReturn)
+            K(@"↵",@"↵",nil,nil,1.2,KBKeyStyleReturn)
         ];
     }
     return row;
@@ -273,7 +271,7 @@ static KBKeyDef *KU(NSString *k, CGFloat w) { return K(k, k, nil, nil, w, KBKeyS
 
 + (NSSet<NSString *> *)pairedSymbols {
     static NSSet *s;
-    if (!s) s = [NSSet setWithArray:@[@"（）",@"“”",@"‘’",@"《》",@"【】",@"()",@"[]",@"{}",@"<>",@"\"\""]];
+    if (!s) s = [NSSet setWithArray:@[@"（）",@"“”",@"‘’",@"《》",@"【】",@"〈〉",@"「」",@"『』",@"〔〕",@"〖〗",@"()",@"[]",@"{}",@"<>",@"\"\"",@"''"]];
     return s;
 }
 
@@ -308,15 +306,31 @@ static KBKeyDef *KU(NSString *k, CGFloat w) { return K(k, k, nil, nil, w, KBKeyS
 }
 
 + (NSArray<NSString *> *)cnSymbols {
-    return @[@"，",@"。",@"？",@"！",@"、",@"；",@"：",@"“”",@"（）",@"《》",@"【】",@"…",@"—",@"～",@"·",@"￥",@"‘’",@"〈〉"];
+    return @[
+        @"，",@"。",@"？",@"！",@"、",@"；",@"：",@"“”",@"（）",@"《》",@"【】",@"「」",@"『』",@"‘’",@"〈〉",@"〔〕",@"〖〗",
+        @"……",@"——",@"…",@"—",@"～",@"·",@"￥",@"％",@"＃",@"＠",@"※",@"§",@"№",
+        @"①",@"②",@"③",@"④",@"⑤",@"⑥",@"⑦",@"⑧",@"⑨",@"⑩"
+    ];
 }
 
 + (NSArray<NSString *> *)enSymbols {
-    return @[@".",@",",@"?",@"!",@":",@";",@"'",@"\"",@"@",@"#",@"$",@"%",@"()",@"[]",@"{}",@"<>",@"_",@"-",@"+",@"=",@"/",@"\\",@"|",@"~",@"`",@"^",@"&",@"*"];
+    return @[
+        @".",@",",@"?",@"!",@":",@";",@"'",@"\"",@"\"\"",@"''",@"@",@"#",@"$",@"%",
+        @"()",@"[]",@"{}",@"<>",@"_",@"-",@"+",@"=",@"/",@"\\",@"|",@"~",@"`",@"^",@"&",@"*",
+        @"...",@"--",@"->",@"=>",@"!=",@"==",@"<=",@">=",@"&&",@"||",@"::",@"//",
+        @"©",@"®",@"™",@"€",@"£",@"¥"
+    ];
 }
 
 + (NSArray<NSString *> *)mathSymbols {
-    return @[@"±",@"×",@"÷",@"≠",@"≈",@"≤",@"≥",@"∞",@"√",@"℃",@"°",@"‰",@"←",@"↑",@"→",@"↓",@"★",@"☆",@"●",@"○",@"✓",@"✗",@"♡",@"♥"];
+    return @[
+        @"±",@"×",@"÷",@"≠",@"≈",@"≡",@"≤",@"≥",@"∞",@"√",@"²",@"³",@"½",@"⅓",@"¼",@"¾",
+        @"∑",@"∫",@"∂",@"∆",@"π",@"α",@"β",@"γ",@"θ",@"λ",@"μ",@"σ",@"ω",@"Ω",
+        @"∈",@"∉",@"⊂",@"∪",@"∩",@"∅",@"∠",@"⊥",@"∥",@"∴",@"∵",
+        @"℃",@"℉",@"°",@"‰",@"㎡",@"㎥",
+        @"←",@"↑",@"→",@"↓",@"↖",@"↗",@"↘",@"↙",@"↔",@"↕",@"⇒",@"⇔",
+        @"✓",@"✗",@"✔",@"✘",@"☑",@"☐",@"★",@"☆",@"●",@"○",@"◆",@"◇",@"■",@"□",@"▲",@"△",@"•",@"♡",@"♥",@"♪",@"♫"
+    ];
 }
 
 + (NSSet<NSString *> *)modifierKeys {

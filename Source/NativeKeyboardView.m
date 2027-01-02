@@ -27,6 +27,7 @@ static const NSTimeInterval SleepHoldDuration=1.5;
 @property (nonatomic, assign) BOOL isSelToggle;
 @property (nonatomic, assign) BOOL isEmoji;
 @property (nonatomic, assign) BOOL isKaomoji;
+@property (nonatomic, assign) BOOL isClipText;
 @property (nonatomic, assign) BOOL isPressedOverride;
 @end
 @implementation KBItem
@@ -65,10 +66,14 @@ static const NSTimeInterval SleepHoldDuration=1.5;
     BOOL _showFn;
     BOOL _sound;
     BOOL _minimized;
+    BOOL _ballDictate;
+    BOOL _ballPad;
     BOOL _dark, _glass;
     CGFloat _clarity;
-    BOOL _ballActive;
+    NSInteger _ballActiveZone; // 0=none, 1=keyboard/single, 2=dictate, 3=pad
+    BOOL _dictating;
     BOOL _padLeftPressed;
+    BOOL _padSpacePressed;
     BOOL _padRightPressed;
 
     // Input & Layer state
@@ -82,6 +87,9 @@ static const NSTimeInterval SleepHoldDuration=1.5;
     NSString *_lastModKey;
     double _lastModTime;
     NSMutableArray<NSString *> *_recentSyms;
+    NSArray<NSString *> *_clipHistory;
+    NSArray<NSString *> *_clipPinned;
+    NSInteger _clipTab; // 0=history, 1=pinned
 
     // Rime state
     BOOL _rimeActive;
@@ -102,6 +110,7 @@ static const NSTimeInterval SleepHoldDuration=1.5;
     CGRect _candRect;
     CGRect _padRect;
     CGRect _padLeftRect;
+    CGRect _padSpaceRect;
     CGRect _padRightRect;
     CGRect _padSoloBtnRect;
     CGRect _padResizeRect;
@@ -164,6 +173,8 @@ static const NSTimeInterval SleepHoldDuration=1.5;
     _kaoCat = @"全部";
     _mods = [NSMutableDictionary new];
     _recentSyms = [NSMutableArray new];
+    _clipHistory = @[];
+    _clipPinned = @[];
     _rimePrefix = @"";
     _rimePending = @"";
     _rimeRaw = @"";
@@ -214,6 +225,8 @@ static const NSTimeInterval SleepHoldDuration=1.5;
     _showFn = [cfg[@"fn"] boolValue];
     _sound = [cfg[@"sound"] boolValue];
     _minimized = [cfg[@"mini"] boolValue];
+    _ballDictate = [cfg[@"ballDictate"] boolValue];
+    _ballPad = [cfg[@"ballPad"] boolValue];
     _glass = [cfg[@"glass"] boolValue];
     _dark = [cfg[@"dark"] boolValue];
     _openMenu = @"";
@@ -230,6 +243,15 @@ static const NSTimeInterval SleepHoldDuration=1.5;
         }
     }
     if ([_layer isEqual:@"最近"]) {
+        [self rebuildLayout];
+        [self setNeedsDisplay:YES];
+    }
+}
+
+- (void)setClipboardHistory:(NSArray<NSString *> *)history pinned:(NSArray<NSString *> *)pinned {
+    _clipHistory = [history isKindOfClass:NSArray.class] ? [history copy] : @[];
+    _clipPinned = [pinned isKindOfClass:NSArray.class] ? [pinned copy] : @[];
+    if ([_layer isEqual:@"剪贴板"]) {
         [self rebuildLayout];
         [self setNeedsDisplay:YES];
     }
@@ -280,12 +302,20 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
 
 - (void)setPadButton:(NSString *)key pressed:(BOOL)pressed {
     if ([key isEqual:@"padLeft"]) _padLeftPressed = pressed;
+    else if ([key isEqual:@"padSpace"]) _padSpacePressed = pressed;
     else if ([key isEqual:@"padRight"]) _padRightPressed = pressed;
     [self setNeedsDisplay:YES];
 }
 
-- (void)setBallActive:(BOOL)active {
-    _ballActive = active;
+- (void)setBallActiveZone:(NSInteger)zone {
+    _ballActiveZone = zone;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)setDictating:(BOOL)active {
+    if (_dictating == active) return;
+    _dictating = active;
+    [self rebuildLayout];
     [self setNeedsDisplay:YES];
 }
 
@@ -369,6 +399,7 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
 - (BOOL)isKeyPressed:(NSString *)kid {
     if (!kid.length) return NO;
     if ([kid isEqual:@"padLeft"]) return _padLeftPressed;
+    if ([kid isEqual:@"padSpace"]) return _padSpacePressed;
     if ([kid isEqual:@"padRight"]) return _padRightPressed;
     for (KBTouch *t in _touches.allValues) {
         if (!t.scrolled && !t.didLongCand && [t.kid isEqual:kid]) {
@@ -392,7 +423,7 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
     [_symItems removeAllObjects];
     [_moreItems removeAllObjects];
     [_menuItems removeAllObjects];
-    _barRect = _candRect = _padRect = _padLeftRect = _padRightRect = _padSoloBtnRect = _padResizeRect = _heightGripRect = _wordAreaRect = _moreWordsRect = _railRect = _symGridRect = _menuRect = CGRectZero;
+    _barRect = _candRect = _padRect = _padLeftRect = _padSpaceRect = _padRightRect = _padSoloBtnRect = _padResizeRect = _heightGripRect = _wordAreaRect = _moreWordsRect = _railRect = _symGridRect = _menuRect = CGRectZero;
     _railMaxScrollY = 0;
     _symMaxScrollY = 0;
 
@@ -401,7 +432,7 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
     if (W < 20 || H < 20) return;
 
     if (_minimized) {
-        [self.delegate kbPadLayoutChanged:CGRectZero left:CGRectZero right:CGRectZero soloBtn:CGRectZero resize:CGRectZero];
+        [self.delegate kbPadLayoutChanged:CGRectZero left:CGRectZero space:CGRectZero right:CGRectZero soloBtn:CGRectZero resize:CGRectZero];
         return;
     }
 
@@ -425,14 +456,14 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
         CGFloat gw = MAX(72, W * 0.14), gh = 16;
         _heightGripRect = CGRectMake((W - gw) * 0.5, _atTop ? H - gh : 0, gw, gh);
     } else {
-        _padResizeRect = CGRectMake(W - 36, H - 36, 36, 36);
+        _padResizeRect = CGRectMake(W - 26, H - 26, 26, 26);
     }
 
     // Solo Touchpad mode
     if (solo) {
         CGFloat py = CGRectGetMaxY(_barRect) + 4;
         _padRect = CGRectMake(padX, py, W - padX * 2, MAX(40, H - py - padBot));
-        [self layoutPadButtonsInRect:_padRect reserveResize:YES];
+        [self layoutPadButtonsInRect:_padRect reserveResize:YES showSpace:YES];
         if (_openMenu.length) [self layoutDropdownMenu];
         [self notifyPadLayout];
         return;
@@ -445,7 +476,7 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
         CGFloat padH = MAX(105, H * 0.325);
         CGFloat padY = H - padBot - padH;
         _padRect = CGRectMake(padX, padY, W - padX * 2, padH);
-        [self layoutPadButtonsInRect:_padRect reserveResize:YES];
+        [self layoutPadButtonsInRect:_padRect reserveResize:YES showSpace:NO];
         CGFloat sw = 68, sh = 24;
         _padSoloBtnRect = CGRectMake(CGRectGetMaxX(_padRect) - sw - 8, _padRect.origin.y + 8, sw, sh);
         contentBottom = padY - 6;
@@ -506,14 +537,14 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
     CGFloat iconW = MIN(_barRect.size.height-4, floor((_barRect.size.width-(tiny?120:110)-9*sp)/7));
     iconW = MAX(26,MIN(44,iconW));
     CGFloat btnH = iconW;
-    // Right icons (from right to left): hide, ball, sleep, settings, lock
+    // Right icons (from right to left): ball, sleep, settings, lock, dictate
     CGFloat rx = CGRectGetMaxX(_barRect) - 2;
     NSArray *rightDefs = @[
-        @[@"hide",     @"chevron.down",  @NO],
         @[@"ball",     @"circle.circle", @NO],
         @[@"sleep",    @"moon.stars",    @NO],
         @[@"settings", @"gearshape",     @NO],
-        @[@"lock",     _locked ? @"lock.fill" : @"lock.open", @(_locked)]
+        @[@"lock",     _locked ? @"lock.fill" : @"lock.open", @(_locked)],
+        @[@"dictate",  _dictating ? @"waveform" : @"mic",     @(_dictating)]
     ];
     for (NSArray *rd in rightDefs) {
         rx -= iconW;
@@ -572,20 +603,31 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
     }
 }
 
-- (void)layoutPadButtonsInRect:(CGRect)padR reserveResize:(BOOL)resv {
+- (void)layoutPadButtonsInRect:(CGRect)padR reserveResize:(BOOL)resv showSpace:(BOOL)showSpace {
+    (void)resv;
     CGFloat bh = MAX(36, MIN(56, padR.size.height * 0.22));
-    CGFloat usableW = resv ? MAX(80, padR.size.width - 36) : padR.size.width;
-    CGFloat half = usableW * 0.5;
+    CGFloat usableW = padR.size.width;
     CGFloat by = CGRectGetMaxY(padR) - bh;
-    _padLeftRect = CGRectMake(padR.origin.x, by, half, bh);
-    _padRightRect = CGRectMake(padR.origin.x + half, by, half, bh);
+    if (showSpace) {
+        // 28% Left / 44% Space / 28% Right in solo touchpad mode
+        CGFloat sideW = floor(usableW * 0.28);
+        CGFloat midW = usableW - sideW * 2;
+        _padLeftRect = CGRectMake(padR.origin.x, by, sideW, bh);
+        _padSpaceRect = CGRectMake(CGRectGetMaxX(_padLeftRect), by, midW, bh);
+        _padRightRect = CGRectMake(CGRectGetMaxX(_padSpaceRect), by, sideW, bh);
+    } else {
+        CGFloat half = usableW * 0.5;
+        _padLeftRect = CGRectMake(padR.origin.x, by, half, bh);
+        _padSpaceRect = CGRectZero;
+        _padRightRect = CGRectMake(padR.origin.x + half, by, half, bh);
+    }
 }
 
 - (void)notifyPadLayout {
     if (_openMenu.length > 0 || _minimized || _delPopVisible || _popVisible) {
-        [self.delegate kbPadLayoutChanged:CGRectZero left:CGRectZero right:CGRectZero soloBtn:CGRectZero resize:_padResizeRect];
+        [self.delegate kbPadLayoutChanged:CGRectZero left:CGRectZero space:CGRectZero right:CGRectZero soloBtn:CGRectZero resize:_padResizeRect];
     } else {
-        [self.delegate kbPadLayoutChanged:_padRect left:_padLeftRect right:_padRightRect soloBtn:_padSoloBtnRect resize:_padResizeRect];
+        [self.delegate kbPadLayoutChanged:_padRect left:_padLeftRect space:_padSpaceRect right:_padRightRect soloBtn:_padSoloBtnRect resize:_padResizeRect];
     }
 }
 
@@ -595,26 +637,22 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
         CGFloat h = MAX(36, MIN(44, r.size.height - 12));
         CGFloat y = r.origin.y + (r.size.height - h) * 0.5;
         CGFloat x = r.origin.x, sp = 5;
-        CGFloat langW = tiny ? 48 : 58;
-        KBItem *lang = [self makeItem:@"中/英" label:@"中/英" rect:CGRectMake(x, y, langW, h) style:KBKeyStyleAccent];
-        lang.isTool = YES; lang.active = YES;
-        [_candItems addObject:lang];
-        x += langW + sp;
-
+        BOOL isClip = [_layer isEqual:@"剪贴板"];
         NSArray *tools = @[
-            @[@"颜文字", @"颜文字", @"face.smiling"],
-            @[@"编辑",   @"编辑",   @"pencil"],
-            @[@"复制",   @"复制",   @"doc.on.doc"],
-            @[@"粘贴",   @"粘贴",   @"doc.on.clipboard"],
-            @[@"撤销",   @"撤销",   @"arrow.uturn.backward"],
-            @[@"重做",   @"重做",   @"arrow.uturn.forward"],
+            @[@"剪贴板", @"剪贴板", @"list.clipboard", @(isClip)],
+            @[@"全选",   @"全选",   @"selection.pin.in.out", @NO],
+            @[@"复制",   @"复制",   @"doc.on.doc", @NO],
+            @[@"粘贴",   @"粘贴",   @"doc.on.clipboard", @NO],
+            @[@"撤销",   @"撤销",   @"arrow.uturn.backward", @NO],
+            @[@"重做",   @"重做",   @"arrow.uturn.forward", @NO],
         ];
-        CGFloat remW = CGRectGetMaxX(r) - x;
-        CGFloat tw = (remW - sp * (tools.count - 1)) / tools.count;
-        BOOL showText = (tw >= 64);
-        for (NSArray *td in tools) {
-            KBItem *it = [self makeItem:td[0] label:(showText ? td[1] : @"") rect:CGRectMake(x, y, tw, h) style:KBKeyStyleUtil];
-            it.symbol = td[2]; it.isTool = YES;
+        CGFloat tw = (r.size.width - sp * (tools.count - 1)) / tools.count;
+        BOOL showText = (tw >= 62);
+        for (NSUInteger i = 0; i < tools.count; i++) {
+            NSArray *td = tools[i];
+            BOOL isAccent = (i == 0);
+            KBItem *it = [self makeItem:td[0] label:(showText ? td[1] : @"") rect:CGRectMake(x, y, tw, h) style:(isAccent ? KBKeyStyleAccent : KBKeyStyleUtil)];
+            it.symbol = td[2]; it.isTool = YES; it.active = isAccent || [td[3] boolValue];
             [_candItems addObject:it];
             x += tw + sp;
         }
@@ -649,7 +687,7 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
     if (_rimePrefix.length > 0) {
         NSFont *pf = [NSFont systemFontOfSize:14 weight:NSFontWeightBold];
         CGFloat pw = MIN(120, ceil([_rimePrefix sizeWithAttributes:@{NSFontAttributeName: pf}].width) + 14);
-        KBItem *pIt = [self makeItem:@"重输" label:_rimePrefix rect:CGRectMake(lx, pyRow.origin.y + 1, pw, pyH - 3) style:KBKeyStyleReturn];
+        KBItem *pIt = [self makeItem:@"" label:_rimePrefix rect:CGRectMake(lx, pyRow.origin.y + 1, pw, pyH - 3) style:KBKeyStyleReturn];
         pIt.isChip = YES;
         [_candItems addObject:pIt];
         lx += pw + 4;
@@ -657,8 +695,21 @@ static NSTimer *scheduleCommonTimer(NSTimeInterval interval, BOOL repeats, void 
     NSString *pend = _rimePending;
     if (pend.length > 0) {
         NSFont *pf = [NSFont systemFontOfSize:13.5 weight:NSFontWeightSemibold];
-        CGFloat pw = MIN(MAX(44, rx - lx), ceil([pend sizeWithAttributes:@{NSFontAttributeName: pf}].width) + 12);
-        KBItem *pIt = [self makeItem:@"重输" label:pend rect:CGRectMake(lx, pyRow.origin.y + 1, pw, pyH - 3) style:KBKeyStyleAccent];
+        CGFloat maxW = MAX(44, rx - lx);
+        NSString *disp = pend;
+        if (ceil([disp sizeWithAttributes:@{NSFontAttributeName: pf}].width) + 12 > maxW) {
+            // Keep the latest tail of long pinyin visible rather than truncating it off the right edge.
+            NSUInteger lo = 1, hi = pend.length;
+            while (lo < hi) {
+                NSUInteger mid = (lo + hi) / 2;
+                NSString *cand = [@"…" stringByAppendingString:[pend substringFromIndex:mid]];
+                if (ceil([cand sizeWithAttributes:@{NSFontAttributeName: pf}].width) + 12 <= maxW) hi = mid;
+                else lo = mid + 1;
+            }
+            disp = (lo < pend.length) ? [@"…" stringByAppendingString:[pend substringFromIndex:lo]] : pend;
+        }
+        CGFloat pw = MIN(maxW, ceil([disp sizeWithAttributes:@{NSFontAttributeName: pf}].width) + 12);
+        KBItem *pIt = [self makeItem:@"" label:disp rect:CGRectMake(lx, pyRow.origin.y + 1, pw, pyH - 3) style:KBKeyStyleAccent];
         pIt.isChip = YES; pIt.active = YES;
         [_candItems addObject:pIt];
         lx += pw + 5;
@@ -772,11 +823,13 @@ static inline CGFloat W_OF(CGRect r) { return r.size.width; }
 - (void)layoutNineFloatInRect:(CGRect)r gap:(CGFloat)gap {
     CGFloat rowH = (r.size.height - gap * 3) / 4.0;
     CGFloat top3H = rowH * 3 + gap * 2;
-    CGFloat colW = (r.size.width - gap * 4) / 5.0;
+    // Narrower left/right side rails (0.74 each) and wider center 3x3 T9 keys (1.17 each) -> 14.8% : 23.4%x3 : 14.8%
+    CGFloat availW = r.size.width - gap * 4;
+    CGFloat railW = availW * (0.74 / 4.99);
 
-    [self layoutSideRailInRect:CGRectMake(r.origin.x, r.origin.y, colW, top3H) visibleRows:3 gap:gap];
+    [self layoutSideRailInRect:CGRectMake(r.origin.x, r.origin.y, railW, top3H) visibleRows:3 gap:gap];
 
-    CGRect mainR = CGRectMake(r.origin.x + colW + gap, r.origin.y, r.size.width - colW - gap, top3H);
+    CGRect mainR = CGRectMake(r.origin.x + railW + gap, r.origin.y, r.size.width - railW - gap, top3H);
     [self layoutKeyRows:[KeyboardData nineFloatMainRows] inRect:mainR gap:gap target:_mainItems];
 
     CGRect botR = CGRectMake(r.origin.x, r.origin.y + top3H + gap, r.size.width, rowH);
@@ -789,7 +842,7 @@ static inline CGFloat W_OF(CGRect r) { return r.size.width; }
     CGRect leftW = CGRectMake(r.origin.x, r.origin.y, wingW, r.size.height);
     CGRect rightW = CGRectMake(CGRectGetMaxX(r) - wingW, r.origin.y, wingW, r.size.height);
     _padRect = CGRectMake(CGRectGetMaxX(leftW) + wingGap, r.origin.y, rightW.origin.x - CGRectGetMaxX(leftW) - wingGap * 2, r.size.height);
-    [self layoutPadButtonsInRect:_padRect reserveResize:NO];
+    [self layoutPadButtonsInRect:_padRect reserveResize:NO showSpace:NO];
 
     // Left wing: 4 rows (rail + 3-col numpad) + 1 bottom row
     CGFloat rowH = (leftW.size.height - gap * 4) / 5.0;
@@ -810,7 +863,7 @@ static inline CGFloat W_OF(CGRect r) { return r.size.width; }
     CGRect leftW = CGRectMake(r.origin.x, r.origin.y, wingW, r.size.height);
     CGRect rightW = CGRectMake(CGRectGetMaxX(r) - wingW, r.origin.y, wingW, r.size.height);
     _padRect = CGRectMake(CGRectGetMaxX(leftW) + wingGap, r.origin.y, rightW.origin.x - CGRectGetMaxX(leftW) - wingGap * 2, r.size.height);
-    [self layoutPadButtonsInRect:_padRect reserveResize:NO];
+    [self layoutPadButtonsInRect:_padRect reserveResize:NO showSpace:NO];
     [self layoutKeyRows:[KeyboardData qwertySplitLeftRows] inRect:leftW gap:gap target:_mainItems];
     [self layoutKeyRows:[KeyboardData qwertySplitRightRows] inRect:rightW gap:gap target:_mainItems];
 }
@@ -887,14 +940,14 @@ static inline CGFloat W_OF(CGRect r) { return r.size.width; }
         }
 
         NSArray *opsGrid = @[
-            @[@[@"全选", @"全选", @"selection.pin.in.out"], @[@"复制", @"复制", @"doc.on.doc"]],
-            @[@[@"粘贴", @"粘贴", @"doc.on.clipboard"],     @[@"剪切", @"剪切", @"scissors"]],
-            @[@[@"撤销", @"撤销", @"arrow.uturn.backward"], @[@"重做", @"重做", @"arrow.uturn.forward"]]
+            @[@[@"全选", @"全选", @"selection.pin.in.out"], @[@"复制", @"复制", @"doc.on.doc"], @[@"粘贴", @"粘贴", @"doc.on.clipboard"]],
+            @[@[@"剪切", @"剪切", @"scissors"],             @[@"撤销", @"撤销", @"arrow.uturn.backward"], @[@"重做", @"重做", @"arrow.uturn.forward"]],
+            @[@[@"查找", @"查找", @"magnifyingglass"],      @[@"新标签", @"新标签", @"plus.square"],      @[@"关标签", @"关标签", @"xmark.square"]]
         ];
         CGFloat oRowH = (opsR.size.height - gap * 2) / 3.0;
-        CGFloat oColW = (opsR.size.width - gap) / 2.0;
+        CGFloat oColW = (opsR.size.width - gap * 2) / 3.0;
         for (NSInteger row = 0; row < 3; row++) {
-            for (NSInteger col = 0; col < 2; col++) {
+            for (NSInteger col = 0; col < 3; col++) {
                 NSArray *c = opsGrid[row][col];
                 CGRect cr = CGRectMake(opsR.origin.x + col * (oColW + gap), opsR.origin.y + row * (oRowH + gap), oColW, oRowH);
                 KBItem *it = [self makeItem:c[0] label:c[1] rect:cr style:KBKeyStyleNormal];
@@ -903,9 +956,71 @@ static inline CGFloat W_OF(CGRect r) { return r.size.width; }
             }
         }
 
-        CGFloat fw = (footR.size.width - gap) * 0.5;
+        CGFloat fw = (footR.size.width - gap * 2) / 3.0;
         [_mainItems addObject:[self makeItem:@"返回" label:@"返回键盘" rect:CGRectMake(footR.origin.x, footR.origin.y, fw, footH) style:KBKeyStyleUtil]];
-        [_mainItems addObject:[self makeItem:@"颜文字" label:@"颜文字 / 表情" rect:CGRectMake(footR.origin.x + fw + gap, footR.origin.y, fw, footH) style:KBKeyStyleUtil]];
+        [_mainItems addObject:[self makeItem:@"切应用" label:@"切应用 ⌘⇥" rect:CGRectMake(footR.origin.x + (fw + gap), footR.origin.y, fw, footH) style:KBKeyStyleUtil]];
+        [_mainItems addObject:[self makeItem:@"剪贴板" label:@"剪贴板" rect:CGRectMake(footR.origin.x + (fw + gap) * 2, footR.origin.y, fw, footH) style:KBKeyStyleUtil]];
+        return;
+    }
+
+    if ([_layer isEqual:@"剪贴板"]) {
+        CGFloat catH = 30;
+        CGFloat clearW = (_clipTab == 0 && _clipHistory.count > 0) ? 58 : 0;
+        CGFloat tabsW = bodyR.size.width - (clearW > 0 ? (clearW + gap) : 0);
+        CGFloat tw = (tabsW - gap) * 0.5;
+        NSString *hLbl = [NSString stringWithFormat:@"历史记录 (%lu)", (unsigned long)_clipHistory.count];
+        NSString *pLbl = [NSString stringWithFormat:@"置顶常用语 (%lu)", (unsigned long)_clipPinned.count];
+        KBItem *t0 = [self makeItem:@"clipTab:hist" label:hLbl rect:CGRectMake(bodyR.origin.x, bodyR.origin.y, tw, catH) style:KBKeyStyleUtil];
+        t0.isChip = YES; t0.active = (_clipTab == 0);
+        [_mainItems addObject:t0];
+        KBItem *t1 = [self makeItem:@"clipTab:pin" label:pLbl rect:CGRectMake(bodyR.origin.x + tw + gap, bodyR.origin.y, tw, catH) style:KBKeyStyleUtil];
+        t1.isChip = YES; t1.active = (_clipTab == 1);
+        [_mainItems addObject:t1];
+        if (clearW > 0) {
+            KBItem *cl = [self makeItem:@"clipClear" label:@"清空" rect:CGRectMake(CGRectGetMaxX(bodyR) - clearW, bodyR.origin.y, clearW, catH) style:KBKeyStyleUtil];
+            cl.isChip = YES;
+            [_mainItems addObject:cl];
+        }
+
+        CGFloat gridTop = bodyR.origin.y + catH + gap;
+        _symGridRect = CGRectMake(bodyR.origin.x, gridTop, bodyR.size.width, MAX(30, CGRectGetMaxY(bodyR) - gridTop));
+        NSArray<NSString *> *list = (_clipTab == 0) ? _clipHistory : _clipPinned;
+        NSSet<NSString *> *pinSet = [NSSet setWithArray:_clipPinned];
+        CGFloat rowH = 40, btnW = 36;
+        for (NSUInteger i = 0; i < list.count; i++) {
+            NSString *raw = list[i];
+            NSString *preview = [[raw stringByReplacingOccurrencesOfString:@"\r\n" withString:@" ↵ "] stringByReplacingOccurrencesOfString:@"\n" withString:@" ↵ "];
+            preview = [preview stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            if (preview.length > 80) preview = [[preview substringToIndex:80] stringByAppendingString:@"…"];
+            CGFloat ry = _symGridRect.origin.y + i * (rowH + gap);
+            CGFloat delX = CGRectGetMaxX(_symGridRect) - btnW;
+            CGFloat pinX = delX - btnW - 4;
+            CGFloat textW = MAX(60, pinX - _symGridRect.origin.x - 4);
+            BOOL pinned = [pinSet containsObject:raw];
+
+            KBItem *txtIt = [self makeItem:[NSString stringWithFormat:@"clipEmit:%lu", (unsigned long)i] label:preview rect:CGRectMake(_symGridRect.origin.x, ry, textW, rowH) style:KBKeyStyleNormal];
+            txtIt.isClipText = YES;
+            [_symItems addObject:txtIt];
+
+            KBItem *pinIt = [self makeItem:[NSString stringWithFormat:@"clipPin:%lu", (unsigned long)i] label:@"" rect:CGRectMake(pinX, ry, btnW, rowH) style:KBKeyStyleUtil];
+            pinIt.symbol = pinned ? @"pin.fill" : @"pin";
+            pinIt.isIcon = YES; pinIt.active = pinned;
+            [_symItems addObject:pinIt];
+
+            KBItem *delIt = [self makeItem:[NSString stringWithFormat:@"clipDel:%lu", (unsigned long)i] label:@"" rect:CGRectMake(delX, ry, btnW, rowH) style:KBKeyStyleUtil];
+            delIt.symbol = @"trash";
+            delIt.isIcon = YES;
+            [_symItems addObject:delIt];
+        }
+        CGFloat totalH = list.count > 0 ? list.count * rowH + (list.count - 1) * gap : 0;
+        _symMaxScrollY = MAX(0, totalH - _symGridRect.size.height);
+        if (_symScrollY > _symMaxScrollY) _symScrollY = _symMaxScrollY;
+        if (_symScrollY < 0) _symScrollY = 0;
+
+        CGFloat fw = (footR.size.width - gap * 2) / 3.0;
+        [_mainItems addObject:[self makeItem:@"返回" label:@"返回键盘" rect:CGRectMake(footR.origin.x, footR.origin.y, fw, footH) style:KBKeyStyleUtil]];
+        [_mainItems addObject:[self makeItem:@"编辑" label:@"编辑" rect:CGRectMake(footR.origin.x + (fw + gap), footR.origin.y, fw, footH) style:KBKeyStyleUtil]];
+        [_mainItems addObject:[self makeItem:@"颜文字" label:@"颜文字 / 表情" rect:CGRectMake(footR.origin.x + (fw + gap) * 2, footR.origin.y, fw, footH) style:KBKeyStyleUtil]];
         return;
     }
 
@@ -1098,6 +1213,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         fillRoundRect(nil, r, rad, it.active ? th.pillPrimaryBg : th.pillBg);
     } else if (it.isIcon) {
         if ([it.kid isEqual:@"lock"] && _locked) fillRoundRect(nil, r, rad, th.pressedBg);
+        else if ([it.kid isEqual:@"dictate"] && _dictating) fillRoundRect(nil, r, rad, NSColor.systemRedColor);
         else if (it.active) fillRoundRect(nil, r, rad, th.pillActiveBg);
         else fillRoundRect(nil, r, rad, th.pillBg);
     } else if (it.isTool) {
@@ -1134,7 +1250,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
 
     // Foreground color
     NSColor *fg = th.keyText;
-    if (pressed || sticky || spaceCursor || it.style == KBKeyStyleReturn || (it.isSelToggle && it.active) || ([it.kid isEqual:@"lock"] && _locked)) {
+    if (pressed || sticky || spaceCursor || it.style == KBKeyStyleReturn || (it.isSelToggle && it.active) || ([it.kid isEqual:@"lock"] && _locked) || ([it.kid isEqual:@"dictate"] && _dictating)) {
         fg = NSColor.whiteColor;
     } else if (it.dim) {
         fg = th.mutedText;
@@ -1187,6 +1303,17 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         return;
     }
 
+    if (it.isClipText) {
+        NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new];
+        ps.lineBreakMode = NSLineBreakByTruncatingTail;
+        NSFont *cf = [NSFont systemFontOfSize:13.5 weight:NSFontWeightRegular];
+        NSDictionary *ca = @{NSFontAttributeName: cf, NSForegroundColorAttributeName: fg, NSParagraphStyleAttributeName: ps};
+        CGFloat lh = ceil(cf.ascender - cf.descender + cf.leading);
+        CGRect tr = CGRectMake(r.origin.x + 10, r.origin.y + (r.size.height - lh) * 0.5, MAX(10, r.size.width - 20), lh);
+        [it.label drawWithRect:tr options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine attributes:ca];
+        return;
+    }
+
     if (it.isEditOp && it.symbol.length) {
         CGRect ir = CGRectMake(r.origin.x, r.origin.y + r.size.height * 0.14, r.size.width, r.size.height * 0.45);
         CGRect tr = CGRectMake(r.origin.x, r.origin.y + r.size.height * 0.56, r.size.width, r.size.height * 0.36);
@@ -1222,28 +1349,43 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
     else if (it.isSymCell) { fs = MAX(16, MIN(22, r.size.height * 0.52)); }
     else if (it.isNavArrow) { fs = MAX(18, MIN(25, r.size.height * 0.46)); fw = NSFontWeightSemibold; }
     else if (it.style == KBKeyStyleSpace) { fs = MAX(12, MIN(15, r.size.height * 0.30)); }
-    else if (it.style == KBKeyStyleSyllable) { fs = MAX(14, MIN(19, r.size.height * 0.38)); fw = NSFontWeightSemibold; }
+    else if (it.style == KBKeyStyleSyllable) { fs = MAX(11.5, MIN(18, MIN(r.size.height * 0.38, r.size.width * 0.25))); fw = NSFontWeightSemibold; }
     else if (it.label.length >= 3) { fs = MAX(12, MIN(17, MIN(r.size.height * 0.34, r.size.width * 0.24))); }
     else { fs = MAX(14, MIN(22, r.size.height * 0.44)); }
 
-    if (it.subLabel.length > 0) {
+    // Dynamic keycap display for 26-key letters (lowercase by default, uppercase when Shift ^ Caps)
+    // and number row shift symbols (!@#$%^&*()) when Shift is active.
+    NSString *dispLabel = it.label;
+    NSString *dispSub = it.subLabel;
+    if (it.style == KBKeyStyleNormal && !it.isCand && !it.isSymCell && it.kid.length == 1) {
+        unichar ch = [it.kid characterAtIndex:0];
+        if (ch >= 'A' && ch <= 'Z') {
+            BOOL upper = (!!_mods[@"⇧"] != !!_mods[@"⇪"]);
+            dispLabel = upper ? it.label : it.label.lowercaseString;
+        } else if (ch >= '0' && ch <= '9' && dispSub.length == 1 && _mods[@"⇧"]) {
+            dispLabel = it.subLabel;
+            dispSub = it.label;
+        }
+    }
+
+    if (dispSub.length > 0) {
         if (it.isCand || it.isSelToggle || [@[@"行首",@"行尾",@"⌫",@"⌦"] containsObject:it.kid]) {
             CGRect topR = CGRectMake(r.origin.x, r.origin.y + r.size.height * 0.1, r.size.width, r.size.height * 0.52);
             CGRect botR = CGRectMake(r.origin.x, r.origin.y + r.size.height * 0.58, r.size.width, r.size.height * 0.34);
-            [self drawCenteredText:it.label inRect:topR font:[NSFont systemFontOfSize:MIN(17, fs) weight:fw] color:fg];
-            [self drawCenteredText:it.subLabel inRect:botR font:[NSFont systemFontOfSize:MAX(10, MIN(12, r.size.height * 0.23)) weight:NSFontWeightRegular] color:(pressed || (it.isSelToggle && it.active) ? [NSColor colorWithWhite:1 alpha:0.85] : th.keySubText)];
+            [self drawCenteredText:dispLabel inRect:topR font:[NSFont systemFontOfSize:MIN(17, fs) weight:fw] color:fg];
+            [self drawCenteredText:dispSub inRect:botR font:[NSFont systemFontOfSize:MAX(10, MIN(12, r.size.height * 0.23)) weight:NSFontWeightRegular] color:(pressed || (it.isSelToggle && it.active) ? [NSColor colorWithWhite:1 alpha:0.85] : th.keySubText)];
         } else if (it.style == KBKeyStyleMod && r.size.width >= 68) {
-            [self drawCenteredText:[NSString stringWithFormat:@"%@ %@", it.label, it.subLabel] inRect:r font:[NSFont systemFontOfSize:MAX(11, MIN(13.5, r.size.height * 0.28)) weight:NSFontWeightMedium] color:fg];
+            [self drawCenteredText:[NSString stringWithFormat:@"%@ %@", dispLabel, dispSub] inRect:r font:[NSFont systemFontOfSize:MAX(11, MIN(13.5, r.size.height * 0.28)) weight:NSFontWeightMedium] color:fg];
         } else {
             // Superscript at top-right (T9 digits 1-9, number row !@#)
-            [self drawCenteredText:it.label inRect:CGRectOffset(r, 0, r.size.height * 0.06) font:[NSFont systemFontOfSize:fs weight:fw] color:fg];
+            [self drawCenteredText:dispLabel inRect:CGRectOffset(r, 0, r.size.height * 0.06) font:[NSFont systemFontOfSize:fs weight:fw] color:fg];
             NSFont *sf = [NSFont systemFontOfSize:MAX(9.5, MIN(12, r.size.height * 0.24)) weight:NSFontWeightMedium];
             NSDictionary *sa = @{NSFontAttributeName: sf, NSForegroundColorAttributeName: (pressed ? [NSColor colorWithWhite:1 alpha:0.85] : th.keySubText)};
-            CGSize ssz = [it.subLabel sizeWithAttributes:sa];
-            [it.subLabel drawAtPoint:CGPointMake(CGRectGetMaxX(r) - ssz.width - MAX(4, r.size.width * 0.08), r.origin.y + MAX(2, r.size.height * 0.07)) withAttributes:sa];
+            CGSize ssz = [dispSub sizeWithAttributes:sa];
+            [dispSub drawAtPoint:CGPointMake(CGRectGetMaxX(r) - ssz.width - MAX(4, r.size.width * 0.08), r.origin.y + MAX(2, r.size.height * 0.07)) withAttributes:sa];
         }
     } else {
-        [self drawCenteredText:it.label inRect:r font:[NSFont systemFontOfSize:fs weight:fw] color:fg];
+        [self drawCenteredText:dispLabel inRect:r font:[NSFont systemFontOfSize:fs weight:fw] color:fg];
     }
 
     if (it.railHint) {
@@ -1258,15 +1400,63 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
 
     if (_minimized) {
         CGRect br = CGRectInset(b, 3, 3);
-        NSBezierPath *c = [NSBezierPath bezierPathWithOvalInRect:br];
-        if (_ballActive) {
-            [th.pressedBg setFill];
-            [c fill];
-            [self drawTintedSymbol:@"keyboard" inRect:br pt:20 weight:NSFontWeightMedium color:NSColor.whiteColor];
-        } else {
-            fillGradRoundRect(ctx, br, br.size.width * 0.5, th.keyTop, th.utilTop);
-            strokeRoundRect(br, br.size.width * 0.5, th.panelBorder, 1.5);
-            [self drawTintedSymbol:@"keyboard" inRect:br pt:20 weight:NSFontWeightMedium color:th.pillActiveText];
+        NSInteger zones[3];
+        NSInteger zc = 0;
+        zones[zc++] = 1;
+        if (_ballDictate) zones[zc++] = 2;
+        if (_ballPad) zones[zc++] = 3;
+        if (zc == 1) {
+            NSBezierPath *c = [NSBezierPath bezierPathWithOvalInRect:br];
+            if (_ballActiveZone > 0) {
+                [th.pressedBg setFill];
+                [c fill];
+                [self drawTintedSymbol:@"keyboard" inRect:br pt:20 weight:NSFontWeightMedium color:NSColor.whiteColor];
+            } else {
+                fillGradRoundRect(ctx, br, br.size.width * 0.5, th.keyTop, th.utilTop);
+                strokeRoundRect(br, br.size.width * 0.5, th.panelBorder, 1.5);
+                [self drawTintedSymbol:@"keyboard" inRect:br pt:20 weight:NSFontWeightMedium color:th.pillActiveText];
+            }
+            return;
+        }
+        CGFloat rad = br.size.width * 0.5;
+        CGFloat segH = br.size.height / (CGFloat)zc;
+        fillGradRoundRect(ctx, br, rad, th.keyTop, th.utilTop);
+        [NSGraphicsContext saveGraphicsState];
+        [[NSBezierPath bezierPathWithRoundedRect:br xRadius:rad yRadius:rad] addClip];
+        for (NSInteger i = 0; i < zc; i++) {
+            NSInteger z = zones[i];
+            CGFloat sy = br.origin.y + i * segH;
+            CGFloat sh = (i == zc - 1) ? (CGRectGetMaxY(br) - sy) : segH;
+            CGRect zr = CGRectMake(br.origin.x, sy, br.size.width, sh);
+            if (z == 2 && _dictating) {
+                [NSColor.systemRedColor setFill];
+                NSRectFill(zr);
+            } else if (_ballActiveZone == z) {
+                [th.pressedBg setFill];
+                NSRectFill(zr);
+            }
+        }
+        [NSGraphicsContext restoreGraphicsState];
+        [th.divider setFill];
+        for (NSInteger i = 1; i < zc; i++) {
+            CGFloat dy = br.origin.y + i * segH;
+            NSRectFill(CGRectMake(br.origin.x + 8, dy - 0.5, br.size.width - 16, 1));
+        }
+        strokeRoundRect(br, rad, th.panelBorder, 1.5);
+        for (NSInteger i = 0; i < zc; i++) {
+            NSInteger z = zones[i];
+            CGFloat sy = br.origin.y + i * segH;
+            CGFloat sh = (i == zc - 1) ? (CGRectGetMaxY(br) - sy) : segH;
+            CGRect zr = CGRectMake(br.origin.x, sy, br.size.width, sh);
+            if (z == 1) {
+                [self drawTintedSymbol:@"keyboard" inRect:zr pt:17 weight:NSFontWeightMedium color:(_ballActiveZone == 1 ? NSColor.whiteColor : th.pillActiveText)];
+            } else if (z == 2) {
+                NSString *micSym = _dictating ? @"waveform" : @"mic";
+                NSColor *micCol = (_dictating || _ballActiveZone == 2) ? NSColor.whiteColor : th.pillActiveText;
+                [self drawTintedSymbol:micSym inRect:zr pt:17.5 weight:NSFontWeightMedium color:micCol];
+            } else {
+                [self drawTintedSymbol:@"cursorarrow" inRect:zr pt:16.5 weight:NSFontWeightMedium color:(_ballActiveZone == 3 ? NSColor.whiteColor : th.pillActiveText)];
+            }
         }
         return;
     }
@@ -1313,16 +1503,23 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         CGRect touchArea = CGRectMake(_padRect.origin.x, _padRect.origin.y, _padRect.size.width, _padRect.size.height - _padLeftRect.size.height);
         [self drawTintedSymbol:@"cursorarrow" inRect:touchArea pt:24 weight:NSFontWeightMedium color:th.padText];
 
-        // Left / Right mouse buttons
+        // Left / [Space] / Right mouse buttons
         if (!CGRectIsEmpty(_padLeftRect)) {
             [th.padBorder setFill];
             NSRectFill(CGRectMake(_padRect.origin.x + 1, _padLeftRect.origin.y, _padRect.size.width - 2, 1));
             fillRoundRect(ctx, CGRectInset(_padLeftRect, 2, 2), 9, _padLeftPressed ? th.pressedBg : th.padClickBg);
             [self drawCenteredText:@"左键" inRect:_padLeftRect font:[NSFont systemFontOfSize:14 weight:NSFontWeightMedium] color:(_padLeftPressed ? NSColor.whiteColor : th.utilText)];
+            if (!CGRectIsEmpty(_padSpaceRect)) {
+                fillRoundRect(ctx, CGRectInset(_padSpaceRect, 2, 2), 9, _padSpacePressed ? th.pressedBg : th.padClickBg);
+                [self drawCenteredText:@"空格" inRect:_padSpaceRect font:[NSFont systemFontOfSize:14 weight:NSFontWeightMedium] color:(_padSpacePressed ? NSColor.whiteColor : th.utilText)];
+            }
             fillRoundRect(ctx, CGRectInset(_padRightRect, 2, 2), 9, _padRightPressed ? th.pressedBg : th.padClickBg);
             [self drawCenteredText:@"右键" inRect:_padRightRect font:[NSFont systemFontOfSize:14 weight:NSFontWeightMedium] color:(_padRightPressed ? NSColor.whiteColor : th.utilText)];
             [th.padBorder setFill];
             NSRectFill(CGRectMake(CGRectGetMaxX(_padLeftRect), _padLeftRect.origin.y + 4, 1, _padLeftRect.size.height - 8));
+            if (!CGRectIsEmpty(_padSpaceRect)) {
+                NSRectFill(CGRectMake(CGRectGetMaxX(_padSpaceRect), _padSpaceRect.origin.y + 4, 1, _padSpaceRect.size.height - 8));
+            }
         }
 
         // "仅触摸板" pill in combo mode
@@ -1349,10 +1546,14 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         CGContextRestoreGState(ctx);
     }
 
-    // Scrollable Kaomoji / Emoji / Symbols grid (clipped)
+    // Scrollable Kaomoji / Emoji / Symbols / Clipboard grid (clipped)
     if (!CGRectIsEmpty(_symGridRect)) {
         if (!_symItems.count) {
-            [self drawCenteredText:@"点击颜文字、表情或符号后会自动出现在这里" inRect:_symGridRect font:[NSFont systemFontOfSize:13.5] color:th.mutedText];
+            NSString *emptyMsg = @"点击颜文字、表情或符号后会自动出现在这里";
+            if ([_layer isEqual:@"剪贴板"]) {
+                emptyMsg = (_clipTab == 0) ? @"复制文字后会自动记录在这里（密码类内容自动跳过）" : @"点击历史记录右侧的图钉，即可把常用语置顶保存";
+            }
+            [self drawCenteredText:emptyMsg inRect:_symGridRect font:[NSFont systemFontOfSize:13.5] color:th.mutedText];
         } else {
             CGContextSaveGState(ctx);
             CGContextClipToRect(ctx, _symGridRect);
@@ -1369,9 +1570,9 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
     // Resize corner grip (floating)
     if (!CGRectIsEmpty(_padResizeRect)) {
         NSBezierPath *tri = [NSBezierPath bezierPath];
-        [tri moveToPoint:CGPointMake(CGRectGetMaxX(_padResizeRect), _padResizeRect.origin.y + 8)];
+        [tri moveToPoint:CGPointMake(CGRectGetMaxX(_padResizeRect), _padResizeRect.origin.y + 4)];
         [tri lineToPoint:CGPointMake(CGRectGetMaxX(_padResizeRect), CGRectGetMaxY(_padResizeRect))];
-        [tri lineToPoint:CGPointMake(_padResizeRect.origin.x + 8, CGRectGetMaxY(_padResizeRect))];
+        [tri lineToPoint:CGPointMake(_padResizeRect.origin.x + 4, CGRectGetMaxY(_padResizeRect))];
         [tri closePath];
         [[th.pillBg colorWithAlphaComponent:0.85] setFill];
         [tri fill];
@@ -1628,6 +1829,15 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
     [self.delegate kbSaveRecentSyms:[_recentSyms copy]];
 }
 
+- (void)triggerDictation {
+    NSInteger res = [self.delegate kbDictate];
+    if (res == 1) [self showToast:@"正在听写，再点结束" duration:1.4];
+    else if (res == 2) [self showToast:@"听写已结束" duration:1.0];
+    else if (res == 3) [self showToast:@"听写切换中，请稍候" duration:0.9];
+    else if (res == -1) [self showToast:@"系统听写未开启，已为你打开键盘设置" duration:2.4];
+    else [self showToast:@"当前窗口不支持听写，或请先点中输入框" duration:2.0];
+}
+
 - (void)runRime:(NSString *)op value:(nullable NSString *)val index:(NSInteger)idx {
     NSDictionary *res = [self.delegate kbRimeAction:op value:val index:idx];
     if (res) [self applyRimeState:res];
@@ -1675,6 +1885,49 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
     if ([k isEqual:@"settings"]) { [self.delegate kbOpenSettings]; return; }
     if ([k isEqual:@"ball"])     { [self.delegate kbToggleBall]; return; }
     if ([k isEqual:@"hide"])     { [self.delegate kbHide]; return; }
+    if ([k isEqual:@"dictate"]) {
+        [self triggerDictation];
+        return;
+    }
+    if ([k isEqual:@"剪贴板"]) {
+        _editSelecting = NO;
+        _symScrollY = 0;
+        if ([_layer isEqual:@"剪贴板"]) {
+            _layer = @"";
+        } else {
+            _layer = @"剪贴板";
+            [self.delegate kbRefreshClipboard];
+        }
+        [self rebuildLayout]; [self setNeedsDisplay:YES];
+        return;
+    }
+    if ([k isEqual:@"clipTab:hist"] || [k isEqual:@"clipTab:pin"]) {
+        _clipTab = [k isEqual:@"clipTab:pin"] ? 1 : 0;
+        _symScrollY = 0;
+        [self.delegate kbRefreshClipboard];
+        [self rebuildLayout]; [self setNeedsDisplay:YES];
+        return;
+    }
+    if ([k isEqual:@"clipClear"]) {
+        [self.delegate kbClipboardClearHistory];
+        [self showToast:@"已清空历史记录" duration:1.0];
+        return;
+    }
+    if ([k hasPrefix:@"clipEmit:"] || [k hasPrefix:@"clipPin:"] || [k hasPrefix:@"clipDel:"]) {
+        NSArray<NSString *> *list = (_clipTab == 0) ? _clipHistory : _clipPinned;
+        NSInteger idx = [[k componentsSeparatedByString:@":"].lastObject integerValue];
+        if (idx >= 0 && idx < (NSInteger)list.count) {
+            NSString *txt = list[idx];
+            if ([k hasPrefix:@"clipEmit:"]) {
+                [self.delegate kbPasteClipboardText:txt];
+            } else if ([k hasPrefix:@"clipPin:"]) {
+                [self.delegate kbClipboardTogglePin:txt];
+            } else {
+                [self.delegate kbClipboardDelete:txt fromPinned:(_clipTab == 1)];
+            }
+        }
+        return;
+    }
 
     BOOL nine = [self isNineMode];
     if ([k isEqual:@"地球"] || [k isEqual:@"中/英"]) {
@@ -1701,8 +1954,12 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
     }
     if ([k isEqual:@"toggleSelect"]) { _editSelecting = !_editSelecting; [self rebuildLayout]; [self setNeedsDisplay:YES]; return; }
     if ([k hasPrefix:@"kaoCat:"]) { _kaoCat = [k substringFromIndex:7]; _symScrollY = 0; [self rebuildLayout]; [self setNeedsDisplay:YES]; return; }
-    if ([k hasPrefix:@"sym:"]) { NSString *s = [k substringFromIndex:4]; [self rememberSym:s]; [self emitSmart:s]; return; }
+    if ([k hasPrefix:@"sym:"]) {
+        if (_rimeActive) [self runRime:@"return" value:nil index:-1];
+        NSString *s = [k substringFromIndex:4]; [self rememberSym:s]; [self emitSmart:s]; return;
+    }
     if ([k hasPrefix:@"rail:"]) {
+        if (_rimeActive) [self runRime:@"return" value:nil index:-1];
         NSString *s = [k substringFromIndex:5];
         [self emitSmart:s];
         _railScrollY = 0;
@@ -1768,13 +2025,15 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
     if (_rimeActive && [k isEqual:@"空格"]) { [self runRime:@"space" value:nil index:-1]; return; }
     if (_rimeActive && [k isEqual:@"↵"])    { [self runRime:@"return" value:nil index:-1]; return; }
 
-    NSDictionary *editMap = @{@"复制":@"C", @"粘贴":@"V", @"剪切":@"X", @"撤销":@"Z", @"重做":@"Z", @"全选":@"A"};
+    NSDictionary *editMap = @{@"复制":@"C", @"粘贴":@"V", @"剪切":@"X", @"撤销":@"Z", @"重做":@"Z", @"全选":@"A", @"查找":@"F", @"关标签":@"W", @"新标签":@"T", @"切应用":@"⇥"};
     if (editMap[k]) {
         if ([@[@"复制",@"粘贴",@"剪切"] containsObject:k]) _editSelecting = NO;
         [self emit:editMap[k] isText:NO extraMods:([k isEqual:@"重做"] ? @[@"command", @"⇧"] : @[@"command"])];
+        if ([@[@"复制",@"剪切"] containsObject:k]) [self.delegate kbRefreshClipboard];
         return;
     }
     if (_layer.length && ![_layer isEqual:@"编辑"] && ![k isEqual:@"⌫"] && ![k isEqual:@"⌦"] && ![k isEqual:@"↵"]) {
+        if (_rimeActive) [self runRime:@"return" value:nil index:-1];
         [self emitSmart:k];
         return;
     }
@@ -1783,11 +2042,27 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         [self emit:(up ? k : k.lowercaseString) isText:YES extraMods:nil];
         return;
     }
+    if (_rimeActive && (k.length == 1 || [@"，。？！、*#" rangeOfString:k].location != NSNotFound)) {
+        [self runRime:@"return" value:nil index:-1];
+    }
     BOOL isPunc = ([@"，。？！、*#" rangeOfString:k].location != NSNotFound);
     [self emit:k isText:isPunc extraMods:nil];
 }
 
 #pragma mark - Multi-Touch Input Engine
+
+static BOOL isRolloverTypingKey(NSString *kid) {
+    if (!kid.length) return NO;
+    if (kid.length == 2 && [kid characterAtIndex:0] == 't') {
+        unichar d = [kid characterAtIndex:1];
+        return d >= '1' && d <= '9';
+    }
+    if ([kid isEqual:@"空格"] || [kid isEqual:@"↵"] || [kid hasPrefix:@"rail:"] || [kid hasPrefix:@"sym:"]) return YES;
+    if (kid.length == 1) {
+        return ![@[@"⌫",@"⌦",@"←",@"→",@"↑",@"↓",@"⇧",@"⇪",@"⇥"] containsObject:kid];
+    }
+    return NO;
+}
 
 - (void)handleTouchId:(NSInteger)tid phase:(NSString *)phase point:(NSPoint)pt {
     NSNumber *key = @(tid);
@@ -1799,6 +2074,29 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         if (!hit || !hit.kid.length) return;
         if (_touches[key]) [self cancelAllTouches];
         if (_sleepHolding && [hit.kid isEqual:@"sleep"]) return;
+
+        // Multi-touch rollover: flush earlier held typing keys in press order so fast two-thumb
+        // typing never reverses letters/T9 digits when the second finger lifts first.
+        if (isRolloverTypingKey(hit.kid) && _touches.count > 0) {
+            NSMutableArray<KBTouch *> *pending = [NSMutableArray new];
+            for (KBTouch *ot in _touches.allValues) {
+                if (!ot.repeat && !ot.popOpen && !ot.scrolled && !ot.spaceMoved && !ot.dictated &&
+                    !ot.didLongCand && !ot.flickDigit.length && isRolloverTypingKey(ot.kid)) {
+                    [pending addObject:ot];
+                }
+            }
+            if (pending.count > 0) {
+                [pending sortUsingComparator:^NSComparisonResult(KBTouch *a, KBTouch *b) {
+                    return a.startTime < b.startTime ? NSOrderedAscending : (a.startTime > b.startTime ? NSOrderedDescending : NSOrderedSame);
+                }];
+                for (KBTouch *ot in pending) {
+                    [ot.timer invalidate]; ot.timer = nil;
+                    [ot.loopTimer invalidate]; ot.loopTimer = nil;
+                    ot.repeat = YES;
+                    [self tapKey:ot.kid];
+                }
+            }
+        }
 
         if ([hit.kid isEqual:@"drag"] && _openMenu.length) {
             _openMenu = @""; [self rebuildLayout];
@@ -1834,7 +2132,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
                 if(!s||!s.window.visible||s->_touches[key]!=t||s->_touches.count!=1||
                    t.spaceMoved||s->_rimeActive||s->_mods.count||!CGRectContainsPoint(t.originRect,t.pt))return;
                 t.dictated=YES;
-                if(![s.delegate kbDictate])[s showToast:@"当前应用无法启动听写，请检查系统听写设置" duration:2];
+                [s triggerDictation];
             });
         } else if ([hit.kid hasPrefix:@"pick"]) {
             NSInteger idx = [[hit.kid substringFromIndex:4] integerValue];
@@ -1849,7 +2147,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         } else if ([KeyboardData t9LongMap][hit.kid]) {
             NSArray *chars = [KeyboardData t9LongMap][hit.kid];
             CGRect origR = hit.rect;
-            t.timer = scheduleCommonTimer(0.28, NO, ^(NSTimer *tm) {
+            t.timer = scheduleCommonTimer(0.42, NO, ^(NSTimer *tm) {
                 NativeKeyboardView *s = weak;
                 if (s && s->_touches[key] == t && hypot(t.pt.x - t.startPt.x, t.pt.y - t.startPt.y) < 22 && !t.flickDigit.length) {
                     t.popOpen = YES;
@@ -1886,9 +2184,9 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
             t.pt = pt;
             return;
         }
-        if ([KeyboardData t9LongMap][t.kid] && !t.popOpen) {
+        if ([KeyboardData t9LongMap][t.kid] && !t.popOpen && !_rimeActive) {
             CGFloat up = t.startPt.y - pt.y;
-            if (up > 22 && up > fabs(pt.x - t.startPt.x) * 1.15) {
+            if (up > 34 && up > fabs(pt.x - t.startPt.x) * 1.4) {
                 if (!t.flickDigit.length) {
                     [t.timer invalidate]; t.timer = nil;
                     t.flickDigit = [t.kid substringFromIndex:1];
@@ -1915,7 +2213,7 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
         if(t.dictated)return;
         if ([t.kid isEqual:@"空格"] && !_rimeActive) {
             if(hypot(pt.x-t.startPt.x,pt.y-t.startPt.y)>10||!CGRectContainsPoint(t.originRect,pt))[t.timer invalidate];
-            if (!t.spaceMoved && fabs(pt.x - t.startPt.x) > 16 && fabs(pt.x - t.startPt.x) > fabs(pt.y - t.startPt.y)) {
+            if (!t.spaceMoved && fabs(pt.x - t.startPt.x) > 22 && fabs(pt.x - t.startPt.x) > fabs(pt.y - t.startPt.y)) {
                 t.spaceMoved = YES; t.spaceAnchorX = pt.x;
                 [self setNeedsDisplay:YES];
             }
@@ -1941,11 +2239,11 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
                 return;
             }
         }
-        if (t.scrollKind == 1 && fabs(pt.y - t.startPt.y) > 8) {
+        if (t.scrollKind == 1 && (t.scrolled || fabs(pt.y - t.startPt.y) > 14)) {
             t.scrolled = YES;
             _railScrollY = MAX(0, MIN(_railMaxScrollY, _railScrollY - dy));
             [self setNeedsDisplay:YES];
-        } else if (t.scrollKind == 2 && fabs(pt.y - t.startPt.y) > 8) {
+        } else if (t.scrollKind == 2 && (t.scrolled || fabs(pt.y - t.startPt.y) > 14)) {
             t.scrolled = YES;
             _symScrollY = MAX(0, MIN(_symMaxScrollY, _symScrollY - dy));
             [self setNeedsDisplay:YES];
@@ -2004,9 +2302,10 @@ static void strokeRoundRect(CGRect r, CGFloat rad, NSColor *stroke, CGFloat lw) 
     if ([phase isEqual:@"up"] && !t.repeat && ![@[@"drag",@"resize",@"height",@"sleep"] containsObject:t.kid]) {
         KBItem *upHit = [self hitTestPoint:pt scrollKind:NULL];
         NSString *upK = upHit.kid ?: @"";
-        BOOL strict = [@[@"hide",@"lock",@"settings",@"ball",@"menu:mode",@"menu:pad",@"closeMenu",@"closeDelPop"] containsObject:t.kid]
-            || [t.kid hasPrefix:@"setMode:"] || [t.kid hasPrefix:@"setPad:"] || [t.kid hasPrefix:@"delCand:"];
-        if ([upK isEqual:t.kid] || (!strict && t.travel < 24 && (now - t.startTime) < 0.34)) {
+        BOOL strict = [@[@"dictate",@"hide",@"lock",@"settings",@"ball",@"menu:mode",@"menu:pad",@"closeMenu",@"closeDelPop",@"clipClear"] containsObject:t.kid]
+            || [t.kid hasPrefix:@"setMode:"] || [t.kid hasPrefix:@"setPad:"] || [t.kid hasPrefix:@"delCand:"]
+            || [t.kid hasPrefix:@"clipDel:"] || [t.kid hasPrefix:@"clipPin:"];
+        if ([upK isEqual:t.kid] || (!strict && t.travel < 28 && (now - t.startTime) < 0.45)) {
             [self tapKey:t.kid];
         }
     }
